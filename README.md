@@ -11,16 +11,20 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Otwórz http://localhost:5173, utwórz pokój i otwórz jego link w drugiej karcie. Pokój mieści dwie osoby. Serwer Colyseusa działa domyślnie na porcie 2567. Jeśli klient ma łączyć się z innym adresem, skopiuj `packages/client/.env.example` do `packages/client/.env.local` i ustaw `VITE_GAME_SERVER_URL`.
+Otwórz http://localhost:5173 i wybierz „Utwórz pokój”. Gospodarz otrzyma miejsce i link do skopiowania. Otwórz zaproszenie w osobnym profilu lub oknie prywatnym i wybierz „Dołącz do pokoju”. Samo otwarcie linku nie zajmuje miejsca. Jeśli przeglądarka ma zapisaną ważną sesję w tym pokoju, odświeżenie ją wznawia, a otwarcie linku w drugiej karcie przenosi połączenie do tej karty. Vite przekazuje żądania HTTP i połączenia WebSocket pod `/api` do lokalnego Workera na porcie 8787. Lokalne uruchomienie nie wymaga konta Cloudflare. Do grania z innego komputera potrzebny będzie dostęp do wdrożonej gry.
 
 ## Pakiety
 
 - `packages/client` — React i Vite dla lobby, Phaser dla areny.
-- `packages/server` — Node.js i Colyseus, tworzenie pokoi i synchronizacja liczby graczy.
-- `packages/shared` — stałe i typy używane przez klienta i serwer.
+- `packages/server` — Cloudflare Worker tworzy identyfikatory pokoi, a każdy pokój działa jako osobny Durable Object i obsługuje maksymalnie dwa WebSockety. Worker zapisuje pokój i pierwsze miejsce w jednej transakcji SQLite. Link zawiera identyfikator pokoju i token zaproszenia we fragmencie URL. Poświadczenie każdego gracza trafia do ciasteczka `HttpOnly` przypisanego do pokoju. W SQLite przechowujemy skróty obu tokenów.
+- `packages/shared` — stałe i kontrakty komunikatów używane przez klienta i Workera.
 
-`pnpm build` buduje wszystkie pakiety, a `pnpm start` uruchamia zbudowany serwer. Pliki klienta do hostowania statycznego są w `packages/client/dist`.
+## Wdrożenie i plan Free
+
+`pnpm build` sprawdza typy Workera i przygotowuje frontend. `pnpm deploy` buduje i publikuje Worker wraz z plikami statycznymi. Do pierwszego wdrożenia zaloguj się przez `pnpm --filter @mordokan/server exec wrangler login` i skonfiguruj darmową subdomenę `workers.dev` na swoim koncie.
+
+Projekt używa Durable Objects z backendem SQLite, dostępnym na planie Free. Lobby używa WebSocket Hibernation API, więc otwarty pokój może przejść w stan uśpienia. Przy aktywnej walce pętla symulacji będzie utrzymywać pokój w pamięci. Zatrzymamy ją przy zakończeniu walki lub rozłączeniu gracza. Cel to 0 zł miesięcznie w granicach limitów planu Free. [Limity i rozliczenia Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 ## Następny etap
 
-Dodać reguły walki w czystym TypeScripcie. Serwer będzie wykonywał symulację ze stałym krokiem i rozstrzygał trafienia, bloki i wynik rundy. Klient użyje tej samej logiki do przewidywania ruchu własnej postaci.
+Kolejne kroki to opuszczenie pokoju i automatyczne sprzątanie wygasłych miejsc oraz pokoi.

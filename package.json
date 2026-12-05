@@ -6,9 +6,9 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @mordokan/shared build && concurrently --kill-others --names shared,server,client \"pnpm --filter @mordokan/shared dev\" \"pnpm --filter @mordokan/server dev\" \"pnpm --filter @mordokan/client dev\"",
+    "dev": "pnpm --filter @mordokan/shared build && pnpm --filter @mordokan/client build && concurrently --kill-others --names shared,server,client \"pnpm --filter @mordokan/shared dev\" \"pnpm --filter @mordokan/server dev\" \"pnpm --filter @mordokan/client dev\"",
     "build": "pnpm -r build",
-    "start": "pnpm --filter @mordokan/server start"
+    "deploy": "pnpm build && pnpm --filter @mordokan/server deploy"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",

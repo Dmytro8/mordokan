@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mordokan",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "workers_dev": true,
+  "assets": {
+    "directory": "../client/dist",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "FightRoom" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["FightRoom"] }
+  ]
+}
