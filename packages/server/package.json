@@ -12,7 +12,7 @@
     "@colyseus/core": "~0.18.30",
     "@colyseus/schema": "^5.0.8",
     "@colyseus/ws-transport": "~0.18.0",
-    "@mordokan/shared": "0.1.0"
+    "@mordokan/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

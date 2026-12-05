@@ -4,11 +4,11 @@ Przeglądarkowa bijatyka 2D dla dwóch osób w prywatnym pokoju. Szkielet protot
 
 ## Uruchomienie lokalne
 
-Wymagany jest Node.js 22.12 lub nowszy oraz npm.
+Wymagany jest Node.js 22.12 lub nowszy oraz pnpm 12.26.0. Zainstaluj pnpm zgodnie z [oficjalną instrukcją](https://pnpm.io/installation).
 
 ```sh
-npm ci
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 Otwórz http://localhost:5173, utwórz pokój i otwórz jego link w drugiej karcie. Pokój mieści dwie osoby. Serwer Colyseusa działa domyślnie na porcie 2567. Jeśli klient ma łączyć się z innym adresem, skopiuj `packages/client/.env.example` do `packages/client/.env.local` i ustaw `VITE_GAME_SERVER_URL`.
@@ -19,7 +19,7 @@ Otwórz http://localhost:5173, utwórz pokój i otwórz jego link w drugiej karc
 - `packages/server` — Node.js i Colyseus, tworzenie pokoi i synchronizacja liczby graczy.
 - `packages/shared` — stałe i typy używane przez klienta i serwer.
 
-`npm run build` buduje wszystkie pakiety, a `npm start` uruchamia zbudowany serwer. Pliki klienta do hostowania statycznego są w `packages/client/dist`.
+`pnpm build` buduje wszystkie pakiety, a `pnpm start` uruchamia zbudowany serwer. Pliki klienta do hostowania statycznego są w `packages/client/dist`.
 
 ## Następny etap
 

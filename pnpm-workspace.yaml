@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+
+permissions:
+  esbuild:
+    build: true
+  msgpackr-extract:
+    build: true
+  phaser:
+    skills: false

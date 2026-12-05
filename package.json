@@ -2,19 +2,17 @@
   "name": "mordokan",
   "version": "0.1.0",
   "private": true,
-  "workspaces": [
-    "packages/*"
-  ],
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "npm run build -w @mordokan/shared && concurrently --kill-others --names shared,server,client \"npm run dev -w @mordokan/shared\" \"npm run dev -w @mordokan/server\" \"npm run dev -w @mordokan/client\"",
-    "build": "npm run build -w @mordokan/shared && npm run build -w @mordokan/server && npm run build -w @mordokan/client",
-    "start": "npm run start -w @mordokan/server"
+    "dev": "pnpm --filter @mordokan/shared build && concurrently --kill-others --names shared,server,client \"pnpm --filter @mordokan/shared dev\" \"pnpm --filter @mordokan/server dev\" \"pnpm --filter @mordokan/client dev\"",
+    "build": "pnpm -r build",
+    "start": "pnpm --filter @mordokan/server start"
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
     "typescript": "~5.9.3"
-  }
+  },
+  "packageManager": "pnpm@12.26.0"
 }
