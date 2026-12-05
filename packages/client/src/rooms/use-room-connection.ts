@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 export type RoomAttempt = { roomId: string; inviteUrl: string };
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
-  | { kind: "connected"; playerCount: number };
+  | { kind: "connected"; playerCount: number; seat: number };
 
 const RETRY_DELAY_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
@@ -66,7 +66,7 @@ export function useRoomConnection(attempt: RoomAttempt | null): Connection {
           window.clearTimeout(handshakeTimer);
           wasConnected = true;
           retryUntil = undefined;
-          setConnection({ kind: "connected", playerCount: message.playerCount });
+          setConnection({ kind: "connected", playerCount: message.playerCount, seat: message.seat });
         };
 
         current.onclose = (event) => {

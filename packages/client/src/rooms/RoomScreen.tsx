@@ -100,6 +100,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
           <p role="status">Opuszczanie pokoju…</p>
         ) : connection.kind === "connected" ? (
           <>
+            <p role="status">Jesteś w pokoju jako gracz {connection.seat}.</p>
             <InviteLink key={inviteUrl} url={inviteUrl} />
             <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
           </>
@@ -126,14 +127,22 @@ export function RoomScreen({ children }: { children: ReactNode }) {
                 ) : (
                   <>
                     {connection.kind === "expired" && <p role="status">Sesja wygasła.</p>}
-                    {inviteToken && (
-                      <button type="button" disabled={joining || creating} onClick={() => void joinRoom()}>
-                        {joining ? "Dołączanie…" : "Dołącz do pokoju"}
+                    {attempt ? (
+                      <>
+                        {inviteToken ? (
+                          <button type="button" disabled={joining} onClick={() => void joinRoom()}>
+                            {joining ? "Dołączanie…" : "Dołącz do pokoju"}
+                          </button>
+                        ) : (
+                          <p role="alert">Link jest niepełny. Poproś o ponowne skopiowanie zaproszenia.</p>
+                        )}
+                        <a href="/">Wróć do strony startowej</a>
+                      </>
+                    ) : (
+                      <button type="button" disabled={creating} onClick={() => void createRoom()}>
+                        {creating ? "Tworzenie…" : "Utwórz pokój"}
                       </button>
                     )}
-                    <button type="button" disabled={creating || joining} onClick={() => void createRoom()}>
-                      {creating ? "Tworzenie…" : "Utwórz pokój"}
-                    </button>
                   </>
                 )}
               </>

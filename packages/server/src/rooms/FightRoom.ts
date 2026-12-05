@@ -224,9 +224,11 @@ export class FightRoom extends DurableObject<Env> {
 
   private broadcastLobby(exclude?: WebSocket) {
     const sockets = this.openSockets().filter((socket) => socket !== exclude);
-    const state: LobbyState = { type: "lobby", playerCount: sockets.length };
-    const message = JSON.stringify(state);
-
-    for (const socket of sockets) socket.send(message);
+    for (const socket of sockets) {
+      const [tag] = this.ctx.getTags(socket);
+      const seat = Number(tag.slice("seat:".length));
+      const state: LobbyState = { type: "lobby", playerCount: sockets.length, seat };
+      socket.send(JSON.stringify(state));
+    }
   }
 }

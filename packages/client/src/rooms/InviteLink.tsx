@@ -2,15 +2,16 @@ import { useRef, useState } from "react";
 
 export function InviteLink({ url }: { url: string }) {
   const inviteInput = useRef<HTMLInputElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState("");
 
   async function copyInvitation() {
     try {
       await navigator.clipboard.writeText(url);
-      setCopied(true);
+      setFeedback("Skopiowano link.");
     } catch {
       inviteInput.current?.focus();
       inviteInput.current?.select();
+      setFeedback("Zaznaczono cały link. Skopiuj go ręcznie.");
     }
   }
 
@@ -21,7 +22,7 @@ export function InviteLink({ url }: { url: string }) {
         <input ref={inviteInput} readOnly value={url} onFocus={(event) => event.target.select()} />
       </label>
       <button type="button" onClick={() => void copyInvitation()}>Kopiuj link</button>
-      {copied && <p role="status">Skopiowano link.</p>}
+      {feedback && <p role="status">{feedback}</p>}
     </>
   );
 }

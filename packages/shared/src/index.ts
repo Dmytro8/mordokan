@@ -17,4 +17,5 @@ export interface JoinRoomRequest {
 export interface LobbyState {
   type: "lobby";
   playerCount: number;
+  seat: number;
 }
