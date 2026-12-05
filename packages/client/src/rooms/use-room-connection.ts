@@ -1,4 +1,4 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_REPLACED, type LobbyState } from "@mordokan/shared";
+import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type LobbyState } from "@mordokan/shared";
 import { useEffect, useState } from "react";
 
 export type RoomAttempt = { roomId: string; inviteUrl: string };
@@ -76,6 +76,10 @@ export function useRoomConnection(attempt: RoomAttempt | null): Connection {
             setConnection({ kind: "replaced" });
             return;
           }
+          if (event.code === SESSION_ENDED) {
+            setConnection({ kind: "expired" });
+            return;
+          }
           retry();
         };
       } catch {
@@ -94,5 +98,5 @@ export function useRoomConnection(attempt: RoomAttempt | null): Connection {
     };
   }, [attempt]);
 
-  return connection;
+  return attempt ? connection : { kind: "idle" };
 }

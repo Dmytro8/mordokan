@@ -21,3 +21,10 @@ export async function requestJoin(roomId: string, inviteToken: string): Promise<
 
   return "joined";
 }
+
+export async function requestLeave(roomId: string): Promise<void> {
+  const response = await fetch(`${ROOMS_PATH}/${encodeURIComponent(roomId)}/leave`, {
+    method: "POST",
+  });
+  if (!response.ok) throw new Error("Could not leave room");
+}

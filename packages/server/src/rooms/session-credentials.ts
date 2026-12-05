@@ -25,8 +25,9 @@ export function readSession(request: Request) {
 
 export function sessionHeaders(url: URL, roomId: string, token: string) {
   const secure = url.protocol === "https:" ? "; Secure" : "";
+  const expired = token ? "" : "; Max-Age=0";
   return {
     "Cache-Control": "no-store",
-    "Set-Cookie": `${SESSION_COOKIE}=${token}; Path=${ROOMS_PATH}/${roomId}; HttpOnly; SameSite=Lax${secure}`,
+    "Set-Cookie": `${SESSION_COOKIE}=${token}; Path=${ROOMS_PATH}/${roomId}; HttpOnly; SameSite=Lax${secure}${expired}`,
   };
 }

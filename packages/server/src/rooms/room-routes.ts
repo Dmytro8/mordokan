@@ -32,7 +32,7 @@ export default {
 
     const [roomId, action, extra] = url.pathname.slice(roomPrefix.length).split("/");
     if (!TOKEN_PATTERN.test(roomId) || extra !== undefined ||
-        (action !== undefined && action !== "join" && action !== "session")) {
+        (action !== undefined && action !== "join" && action !== "session" && action !== "leave")) {
       return roomNotFound();
     }
 
@@ -44,6 +44,15 @@ export default {
     }
 
     const room = env.ROOMS.get(id);
+    if (action === "leave") {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+      }
+      const token = readSession(request);
+      if (token) await room.leaveRoom(token);
+      return new Response(null, { status: 204, headers: sessionHeaders(url, roomId, "") });
+    }
+
     if (action === "session") {
       if (request.method !== "GET") {
         return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });

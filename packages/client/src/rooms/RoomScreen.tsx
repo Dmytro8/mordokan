@@ -1,7 +1,7 @@
 import { MAX_PLAYERS } from "@mordokan/shared";
 import { useState, type ReactNode } from "react";
 import { InviteLink } from "./InviteLink";
-import { requestJoin, requestRoom } from "./room-api";
+import { requestJoin, requestLeave, requestRoom } from "./room-api";
 import { useRoomConnection, type RoomAttempt } from "./use-room-connection";
 
 const initialUrl = new URL(location.href);
@@ -13,6 +13,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   );
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
   const connection = useRoomConnection(attempt);
   const inviteUrl = attempt?.inviteUrl ?? "";
@@ -50,7 +51,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
     try {
       const result = await requestJoin(attempt.roomId, inviteToken);
       if (result === "invalid") {
-        setError("Zaproszenie jest nieprawidłowe lub pokój wygasł.");
+        setError("Pokój nie istnieje lub wygasł.");
         return;
       }
       if (result === "full") {
@@ -67,6 +68,24 @@ export function RoomScreen({ children }: { children: ReactNode }) {
     }
   }
 
+  async function leaveRoom() {
+    if (!attempt) return;
+
+    setLeaving(true);
+    setError("");
+
+    try {
+      await requestLeave(attempt.roomId);
+      history.replaceState(null, "", "/");
+      setAttempt(null);
+    } catch (cause) {
+      console.error(cause);
+      setError("Nie udało się opuścić pokoju. Spróbuj ponownie.");
+    } finally {
+      setLeaving(false);
+    }
+  }
+
   return (
     <main>
       <header>
@@ -77,14 +96,24 @@ export function RoomScreen({ children }: { children: ReactNode }) {
       {children}
 
       <section aria-label="Pokój">
-        {connection.kind === "connected" ? (
-          <InviteLink key={inviteUrl} url={inviteUrl} />
+        {leaving ? (
+          <p role="status">Opuszczanie pokoju…</p>
+        ) : connection.kind === "connected" ? (
+          <>
+            <InviteLink key={inviteUrl} url={inviteUrl} />
+            <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
+          </>
         ) : (
           <>
             {connecting ? (
-              <p role="status">
-                {connection.kind === "reconnecting" ? "Wznawianie połączenia…" : "Sprawdzanie sesji…"}
-              </p>
+              <>
+                <p role="status">
+                  {connection.kind === "reconnecting" ? "Wznawianie połączenia…" : "Sprawdzanie sesji…"}
+                </p>
+                {connection.kind === "reconnecting" && (
+                  <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
+                )}
+              </>
             ) : (
               <>
                 {connection.kind === "replaced" && attempt ? (
