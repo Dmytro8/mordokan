@@ -1,7 +1,6 @@
 import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type LobbyState } from "@mordokan/shared";
 import { useEffect, useState } from "react";
 
-export type RoomAttempt = { roomId: string; inviteUrl: string };
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
   | { kind: "connected"; playerCount: number; seat: number };
@@ -9,16 +8,24 @@ type Connection =
 const RETRY_DELAY_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
 
-export function useRoomConnection(attempt: RoomAttempt | null): Connection {
-  const [connection, setConnection] = useState<Connection>({ kind: attempt ? "checking" : "idle" });
+export function useRoomConnection(roomId: string | null) {
+  const [connection, setConnection] = useState<Connection>({ kind: roomId ? "checking" : "idle" });
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
+
+  function reconnect() {
+    setConnection({ kind: "checking" });
+    setConnectionAttempt((attempt) => attempt + 1);
+  }
 
   useEffect(() => {
-    if (!attempt) return;
+    if (!roomId) return;
 
     const controller = new AbortController();
-    const roomUrl = new URL(`${ROOMS_PATH}/${encodeURIComponent(attempt.roomId)}`, location.origin);
+    const roomUrl = new URL(`${ROOMS_PATH}/${encodeURIComponent(roomId)}`, location.origin);
     const socketUrl = new URL(roomUrl);
     socketUrl.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    socketUrl.searchParams.set("connection", crypto.randomUUID());
+    let firstUpgrade = true;
     let socket: WebSocket | undefined;
     let retryTimer: number | undefined;
     let handshakeTimer: number | undefined;
@@ -56,7 +63,9 @@ export function useRoomConnection(attempt: RoomAttempt | null): Connection {
           return;
         }
 
+        socketUrl.searchParams.set("mode", firstUpgrade ? "takeover" : "resume");
         const current = new WebSocket(socketUrl);
+        firstUpgrade = false;
         socket = current;
         handshakeTimer = window.setTimeout(() => current.close(), CONNECT_TIMEOUT_MS);
 
@@ -96,7 +105,7 @@ export function useRoomConnection(attempt: RoomAttempt | null): Connection {
       window.clearTimeout(handshakeTimer);
       socket?.close();
     };
-  }, [attempt]);
+  }, [roomId, connectionAttempt]);
 
-  return attempt ? connection : { kind: "idle" };
+  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect };
 }

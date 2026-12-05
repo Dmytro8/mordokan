@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Otwórz http://localhost:5173 i wybierz „Utwórz pokój”. Gospodarz otrzyma miejsce i link do skopiowania. Otwórz zaproszenie w osobnym profilu lub oknie prywatnym i wybierz „Dołącz do pokoju”. Samo otwarcie linku nie zajmuje miejsca. Jeśli przeglądarka ma zapisaną ważną sesję w tym pokoju, odświeżenie ją wznawia, a otwarcie linku w drugiej karcie przenosi połączenie do tej karty. Po rozłączeniu miejsce czeka 60 sekund. „Opuść pokój” zwalnia je od razu. Pokój wygasa 15 minut po zwolnieniu ostatniego miejsca. Vite przekazuje żądania HTTP i połączenia WebSocket pod `/api` do lokalnego Workera na porcie 8787. Lokalne uruchomienie nie wymaga konta Cloudflare. Do grania z innego komputera potrzebny będzie dostęp do wdrożonej gry.
+Otwórz http://localhost:5173 i wybierz „Utwórz pokój”. Gospodarz otrzyma miejsce i link do skopiowania. Otwórz zaproszenie w osobnym profilu lub oknie prywatnym i wybierz „Dołącz do pokoju”. Samo otwarcie linku nie zajmuje miejsca. Jeśli przeglądarka ma zapisaną ważną sesję w tym pokoju, odświeżenie ją wznawia, a otwarcie linku w drugiej karcie przenosi połączenie do tej karty. Po rozłączeniu miejsce czeka 60 sekund. „Opuść pokój” zwalnia je od razu. Automatyczne wznowienie nie przejmuje sesji aktywnej w nowszej karcie. Aktywny pokój ma zaplanowaną kontrolę połączeń raz na minutę. Po nagłym restarcie kontrola uruchamia rezerwację miejsc, które straciły połączenie. Pokój wygasa 15 minut po zwolnieniu ostatniego miejsca. Vite przekazuje żądania HTTP i połączenia WebSocket pod `/api` do lokalnego Workera na porcie 8787. Lokalne uruchomienie nie wymaga konta Cloudflare. Do grania z innego komputera potrzebny będzie dostęp do wdrożonej gry.
 
 ## Pakiety
 

@@ -2,7 +2,9 @@ import { MAX_PLAYERS } from "@mordokan/shared";
 import { useState, type ReactNode } from "react";
 import { InviteLink } from "./InviteLink";
 import { requestJoin, requestLeave, requestRoom } from "./room-api";
-import { useRoomConnection, type RoomAttempt } from "./use-room-connection";
+import { useRoomConnection } from "./use-room-connection";
+
+type RoomAttempt = { roomId: string; inviteUrl: string };
 
 const initialUrl = new URL(location.href);
 const initialRoomId = initialUrl.searchParams.get("room");
@@ -15,7 +17,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   const [joining, setJoining] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
-  const connection = useRoomConnection(attempt);
+  const { connection, reconnect } = useRoomConnection(attempt?.roomId ?? null);
   const inviteUrl = attempt?.inviteUrl ?? "";
   const inviteToken = inviteUrl
     ? new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("invite")
@@ -25,6 +27,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   function openRoom(roomId: string, invitation: string) {
     history.replaceState(null, "", invitation);
     setAttempt({ roomId, inviteUrl: invitation });
+    reconnect();
   }
 
   async function createRoom() {
@@ -120,7 +123,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
                 {connection.kind === "replaced" && attempt ? (
                   <>
                     <p role="status">Pokój jest otwarty w innej karcie.</p>
-                    <button type="button" onClick={() => setAttempt({ ...attempt })}>
+                    <button type="button" onClick={reconnect}>
                       Przejmij połączenie
                     </button>
                   </>

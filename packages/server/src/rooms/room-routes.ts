@@ -5,6 +5,52 @@ function roomNotFound() {
   return new Response("Room not found", { status: 404 });
 }
 
+type RoomActionContext = {
+  request: Request;
+  room: ReturnType<Env["ROOMS"]["get"]>;
+  roomId: string;
+  url: URL;
+};
+
+const roomActions: Record<string, {
+  method: "GET" | "POST";
+  handle(context: RoomActionContext): Promise<Response>;
+}> = {
+  leave: {
+    method: "POST",
+    async handle({ request, room, roomId, url }) {
+      const token = readSession(request);
+      if (token) await room.leaveRoom(token);
+      return new Response(null, { status: 204, headers: sessionHeaders(url, roomId, "") });
+    },
+  },
+  session: {
+    method: "GET",
+    async handle({ request, room }) {
+      const token = readSession(request);
+      const valid = token ? await room.hasSession(token) : false;
+      return new Response(null, {
+        status: valid ? 204 : 401,
+        headers: { "Cache-Control": "no-store" },
+      });
+    },
+  },
+  join: {
+    method: "POST",
+    async handle({ request, room, roomId, url }) {
+      const body = await request.json<JoinRoomRequest>().catch(() => null);
+      if (typeof body?.inviteToken !== "string" || !TOKEN_PATTERN.test(body.inviteToken)) {
+        return roomNotFound();
+      }
+
+      const result = await room.joinRoom(body.inviteToken, readSession(request));
+      if (result.kind === "invalid") return roomNotFound();
+      if (result.kind === "full") return new Response("Room is full", { status: 409 });
+      return new Response(null, { status: 204, headers: sessionHeaders(url, roomId, result.sessionToken) });
+    },
+  },
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -31,8 +77,7 @@ export default {
     if (!url.pathname.startsWith(roomPrefix)) return roomNotFound();
 
     const [roomId, action, extra] = url.pathname.slice(roomPrefix.length).split("/");
-    if (!TOKEN_PATTERN.test(roomId) || extra !== undefined ||
-        (action !== undefined && action !== "join" && action !== "session" && action !== "leave")) {
+    if (!TOKEN_PATTERN.test(roomId) || extra !== undefined) {
       return roomNotFound();
     }
 
@@ -44,41 +89,13 @@ export default {
     }
 
     const room = env.ROOMS.get(id);
-    if (action === "leave") {
-      if (request.method !== "POST") {
-        return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+    if (action !== undefined) {
+      const route = Object.hasOwn(roomActions, action) ? roomActions[action] : undefined;
+      if (!route) return roomNotFound();
+      if (request.method !== route.method) {
+        return new Response("Method not allowed", { status: 405, headers: { Allow: route.method } });
       }
-      const token = readSession(request);
-      if (token) await room.leaveRoom(token);
-      return new Response(null, { status: 204, headers: sessionHeaders(url, roomId, "") });
-    }
-
-    if (action === "session") {
-      if (request.method !== "GET") {
-        return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });
-      }
-      const token = readSession(request);
-      const valid = token ? await room.hasSession(token) : false;
-      return new Response(null, {
-        status: valid ? 204 : 401,
-        headers: { "Cache-Control": "no-store" },
-      });
-    }
-
-    if (action === "join") {
-      if (request.method !== "POST") {
-        return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
-      }
-
-      const body = await request.json<JoinRoomRequest>().catch(() => null);
-      if (typeof body?.inviteToken !== "string" || !TOKEN_PATTERN.test(body.inviteToken)) {
-        return roomNotFound();
-      }
-
-      const result = await room.joinRoom(body.inviteToken, readSession(request));
-      if (result.kind === "invalid") return roomNotFound();
-      if (result.kind === "full") return new Response("Room is full", { status: 409 });
-      return new Response(null, { status: 204, headers: sessionHeaders(url, roomId, result.sessionToken) });
+      return route.handle({ request, room, roomId, url });
     }
 
     if (request.method !== "GET" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {

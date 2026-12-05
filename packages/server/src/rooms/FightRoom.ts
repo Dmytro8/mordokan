@@ -3,8 +3,15 @@ import { EMPTY_ROOM_MS, MAX_PLAYERS, RESERVATION_MS, SESSION_ENDED, SESSION_REPL
 import { newToken, readSession, tokenHash } from "./session-credentials.js";
 
 const HOST_SEAT = 1;
+const SOCKET_CHECK_MS = 60_000;
+const CONNECTION_ID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-type Seat = { seat: number; session_hash: string; reserved_until: number | null };
+type Seat = {
+  seat: number;
+  session_hash: string;
+  reserved_until: number | null;
+  connection_id: string | null;
+};
 type JoinResult = { kind: "joined"; sessionToken: string } | { kind: "invalid" } | { kind: "full" };
 
 export class FightRoom extends DurableObject<Env> {
@@ -21,9 +28,18 @@ export class FightRoom extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS seats (
         seat INTEGER PRIMARY KEY CHECK (seat IN (1, 2)),
         session_hash TEXT NOT NULL UNIQUE,
-        reserved_until INTEGER
+        reserved_until INTEGER,
+        connection_id TEXT
       );
     `);
+
+    const columns = ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(seats)").toArray();
+    if (!columns.some(({ name }) => name === "connection_id")) {
+      ctx.storage.sql.exec("ALTER TABLE seats ADD COLUMN connection_id TEXT");
+    }
+    if (this.reserveDisconnectedSeats(Date.now())) {
+      ctx.blockConcurrencyWhile(() => this.scheduleCleanup());
+    }
   }
 
   async createRoom() {
@@ -129,6 +145,14 @@ export class FightRoom extends DurableObject<Env> {
     const sessionToken = readSession(request);
     if (!sessionToken) return new Response("Session required", { status: 401 });
 
+    const params = new URL(request.url).searchParams;
+    const connectionId = params.get("connection");
+    const mode = params.get("mode");
+    if (!connectionId || !CONNECTION_ID_PATTERN.test(connectionId) ||
+        (mode !== "takeover" && mode !== "resume")) {
+      return new Response("Invalid connection attempt", { status: 400 });
+    }
+
     const sessionHash = await tokenHash(sessionToken);
     this.clearExpired(Date.now());
     const seat = this.activeSeat(sessionHash);
@@ -137,12 +161,24 @@ export class FightRoom extends DurableObject<Env> {
       return new Response("Session expired or invalid", { status: 401 });
     }
 
+    if (mode === "resume" && seat.connection_id !== null && seat.connection_id !== connectionId) {
+      // Browsers cannot read the HTTP response status of a failed WebSocket upgrade.
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.close(SESSION_REPLACED, "Session opened in another tab");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
     const tag = `seat:${seat.seat}`;
     const previousSockets = this.openSockets(tag);
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [tag]);
     server.serializeAttachment(sessionHash);
-    this.ctx.storage.sql.exec("UPDATE seats SET reserved_until = NULL WHERE session_hash = ?", sessionHash);
+    this.ctx.storage.sql.exec(
+      "UPDATE seats SET reserved_until = NULL, connection_id = ? WHERE session_hash = ?",
+      connectionId,
+      sessionHash,
+    );
 
     for (const previous of previousSockets) {
       previous.serializeAttachment(null);
@@ -176,8 +212,20 @@ export class FightRoom extends DurableObject<Env> {
   }
 
   override async alarm() {
-    this.clearExpired(Date.now());
+    const now = Date.now();
+    this.reserveDisconnectedSeats(now);
+    this.clearExpired(now);
     await this.scheduleCleanup();
+  }
+
+  private reserveDisconnectedSeats(now: number): boolean {
+    const sql = this.ctx.storage.sql;
+    const connected = sql.exec<Seat>("SELECT * FROM seats WHERE reserved_until IS NULL").toArray();
+    const disconnected = connected.filter(({ seat }) => this.openSockets(`seat:${seat}`).length === 0);
+    for (const { seat } of disconnected) {
+      sql.exec("UPDATE seats SET reserved_until = ? WHERE seat = ?", now + RESERVATION_MS, seat);
+    }
+    return disconnected.length > 0;
   }
 
   private clearExpired(now: number) {
@@ -205,13 +253,25 @@ export class FightRoom extends DurableObject<Env> {
 
   private async scheduleCleanup() {
     const scheduled = await this.ctx.storage.getAlarm();
-    const next = this.ctx.storage.sql.exec<{ deadline: number | null }>(`
+    const sql = this.ctx.storage.sql;
+    const deadline = sql.exec<{ deadline: number | null }>(`
       SELECT MIN(deadline) AS deadline FROM (
         SELECT expires_at AS deadline FROM room
         UNION ALL
         SELECT reserved_until FROM seats
       )
     `).one().deadline;
+
+    // Keep an alarm while sockets are connected so even an unattended room can recover after a reset.
+    const connected = sql.exec("SELECT seat FROM seats WHERE reserved_until IS NULL LIMIT 1").toArray().length > 0;
+    const now = Date.now();
+    let next = deadline;
+    if (connected) {
+      const checkAt = scheduled !== null && scheduled > now
+        ? Math.min(scheduled, now + SOCKET_CHECK_MS)
+        : now + SOCKET_CHECK_MS;
+      next = next === null ? checkAt : Math.min(next, checkAt);
+    }
 
     if (next === scheduled) return;
     if (next === null) await this.ctx.storage.deleteAlarm();
