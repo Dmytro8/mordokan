@@ -1,5 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
-import { EMPTY_ROOM_MS, MAX_PLAYERS, RESERVATION_MS, SESSION_ENDED, SESSION_REPLACED, type LobbyState } from "@mordokan/shared";
+import {
+  CHARACTERS,
+  EMPTY_ROOM_MS,
+  MAX_PLAYERS,
+  RESERVATION_MS,
+  SESSION_ENDED,
+  SESSION_REPLACED,
+  type CharacterId,
+  type LobbyState,
+  type SelectCharacterMessage,
+} from "@mordokan/shared";
 import { newToken, readSession, tokenHash } from "./session-credentials.js";
 
 const HOST_SEAT = 1;
@@ -11,6 +21,7 @@ type Seat = {
   session_hash: string;
   reserved_until: number | null;
   connection_id: string | null;
+  character_id: CharacterId | null;
 };
 type JoinResult = { kind: "joined"; sessionToken: string } | { kind: "invalid" } | { kind: "full" };
 
@@ -29,13 +40,17 @@ export class FightRoom extends DurableObject<Env> {
         seat INTEGER PRIMARY KEY CHECK (seat IN (1, 2)),
         session_hash TEXT NOT NULL UNIQUE,
         reserved_until INTEGER,
-        connection_id TEXT
+        connection_id TEXT,
+        character_id TEXT
       );
     `);
 
     const columns = ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(seats)").toArray();
     if (!columns.some(({ name }) => name === "connection_id")) {
       ctx.storage.sql.exec("ALTER TABLE seats ADD COLUMN connection_id TEXT");
+    }
+    if (!columns.some(({ name }) => name === "character_id")) {
+      ctx.storage.sql.exec("ALTER TABLE seats ADD COLUMN character_id TEXT");
     }
     if (this.reserveDisconnectedSeats(Date.now())) {
       ctx.blockConcurrencyWhile(() => this.scheduleCleanup());
@@ -190,6 +205,33 @@ export class FightRoom extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    if (typeof message !== "string" || message.length > 256) return;
+
+    let selection: Partial<SelectCharacterMessage> | null;
+    try {
+      selection = JSON.parse(message);
+    } catch {
+      return;
+    }
+    if (selection?.type !== "select-character") return;
+    const characterId = CHARACTERS.find((character) => character === selection.characterId);
+    if (!characterId) return;
+
+    const sessionHash = socket.deserializeAttachment();
+    if (typeof sessionHash !== "string" || socket.readyState !== WebSocket.READY_STATE_OPEN) return;
+
+    const seat = this.activeSeat(sessionHash);
+    if (!seat || seat.character_id === characterId) return;
+
+    this.ctx.storage.sql.exec(
+      "UPDATE seats SET character_id = ? WHERE session_hash = ?",
+      characterId,
+      sessionHash,
+    );
+    this.broadcastLobby();
+  }
+
   override async webSocketClose(socket: WebSocket) {
     const sessionHash = socket.deserializeAttachment();
     if (typeof sessionHash !== "string") return;
@@ -283,11 +325,16 @@ export class FightRoom extends DurableObject<Env> {
   }
 
   private broadcastLobby(exclude?: WebSocket) {
-    const sockets = this.openSockets().filter((socket) => socket !== exclude);
-    for (const socket of sockets) {
-      const [tag] = this.ctx.getTags(socket);
-      const seat = Number(tag.slice("seat:".length));
-      const state: LobbyState = { type: "lobby", playerCount: sockets.length, seat };
+    const lobbySeats = this.ctx.storage.sql.exec<Seat>("SELECT * FROM seats ORDER BY seat").toArray();
+    const connected = this.openSockets().filter((socket) => socket !== exclude).flatMap((socket) => {
+      const sessionHash = socket.deserializeAttachment();
+      const seat = lobbySeats.find((candidate) => candidate.session_hash === sessionHash);
+      return seat ? [{ socket, seat }] : [];
+    });
+    const players = connected.map(({ seat }) => ({ seat: seat.seat, characterId: seat.character_id }));
+
+    for (const { socket, seat } of connected) {
+      const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players };
       socket.send(JSON.stringify(state));
     }
   }

@@ -14,8 +14,22 @@ export interface JoinRoomRequest {
   inviteToken: string;
 }
 
+export const CHARACTERS = ["fighter-a", "fighter-b"] as const;
+export type CharacterId = (typeof CHARACTERS)[number];
+
+export interface SelectCharacterMessage {
+  type: "select-character";
+  characterId: CharacterId;
+}
+
+export interface LobbyPlayer {
+  seat: number;
+  characterId: CharacterId | null;
+}
+
 export interface LobbyState {
   type: "lobby";
   playerCount: number;
   seat: number;
+  players: LobbyPlayer[];
 }
