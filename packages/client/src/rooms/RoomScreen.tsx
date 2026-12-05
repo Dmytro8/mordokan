@@ -1,0 +1,159 @@
+import { MAX_PLAYERS } from "@mordokan/shared";
+import { useState, type ReactNode } from "react";
+import { InviteLink } from "./InviteLink";
+import { requestJoin, requestLeave, requestRoom } from "./room-api";
+import { useRoomConnection } from "./use-room-connection";
+
+type RoomAttempt = { roomId: string; inviteUrl: string };
+
+const initialUrl = new URL(location.href);
+const initialRoomId = initialUrl.searchParams.get("room");
+
+export function RoomScreen({ children }: { children: ReactNode }) {
+  const [attempt, setAttempt] = useState<RoomAttempt | null>(
+    initialRoomId ? { roomId: initialRoomId, inviteUrl: initialUrl.href } : null,
+  );
+  const [creating, setCreating] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [error, setError] = useState("");
+  const { connection, reconnect } = useRoomConnection(attempt?.roomId ?? null);
+  const inviteUrl = attempt?.inviteUrl ?? "";
+  const inviteToken = inviteUrl
+    ? new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("invite")
+    : null;
+  const connecting = connection.kind === "checking" || connection.kind === "reconnecting";
+
+  function openRoom(roomId: string, invitation: string) {
+    history.replaceState(null, "", invitation);
+    setAttempt({ roomId, inviteUrl: invitation });
+    reconnect();
+  }
+
+  async function createRoom() {
+    setCreating(true);
+    setError("");
+
+    try {
+      const room = await requestRoom();
+      openRoom(room.roomId, new URL(room.invitePath, location.origin).href);
+    } catch (cause) {
+      console.error(cause);
+      setError("Nie udało się utworzyć pokoju. Spróbuj ponownie.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function joinRoom() {
+    if (!attempt || !inviteToken) return;
+
+    setJoining(true);
+    setError("");
+
+    try {
+      const result = await requestJoin(attempt.roomId, inviteToken);
+      if (result === "invalid") {
+        setError("Pokój nie istnieje lub wygasł.");
+        return;
+      }
+      if (result === "full") {
+        setError("Pokój jest pełny.");
+        return;
+      }
+
+      openRoom(attempt.roomId, attempt.inviteUrl);
+    } catch (cause) {
+      console.error(cause);
+      setError("Nie udało się dołączyć do pokoju. Spróbuj ponownie.");
+    } finally {
+      setJoining(false);
+    }
+  }
+
+  async function leaveRoom() {
+    if (!attempt) return;
+
+    setLeaving(true);
+    setError("");
+
+    try {
+      await requestLeave(attempt.roomId);
+      history.replaceState(null, "", "/");
+      setAttempt(null);
+    } catch (cause) {
+      console.error(cause);
+      setError("Nie udało się opuścić pokoju. Spróbuj ponownie.");
+    } finally {
+      setLeaving(false);
+    }
+  }
+
+  return (
+    <main>
+      <header>
+        <h1>Mordokan</h1>
+        {connection.kind === "connected" && <span role="status">Gracze: {connection.playerCount}/{MAX_PLAYERS}</span>}
+      </header>
+
+      {children}
+
+      <section aria-label="Pokój">
+        {leaving ? (
+          <p role="status">Opuszczanie pokoju…</p>
+        ) : connection.kind === "connected" ? (
+          <>
+            <p role="status">Jesteś w pokoju jako gracz {connection.seat}.</p>
+            <InviteLink key={inviteUrl} url={inviteUrl} />
+            <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
+          </>
+        ) : (
+          <>
+            {connecting ? (
+              <>
+                <p role="status">
+                  {connection.kind === "reconnecting" ? "Wznawianie połączenia…" : "Sprawdzanie sesji…"}
+                </p>
+                {connection.kind === "reconnecting" && (
+                  <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
+                )}
+              </>
+            ) : (
+              <>
+                {connection.kind === "replaced" && attempt ? (
+                  <>
+                    <p role="status">Pokój jest otwarty w innej karcie.</p>
+                    <button type="button" onClick={reconnect}>
+                      Przejmij połączenie
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {connection.kind === "expired" && <p role="status">Sesja wygasła.</p>}
+                    {attempt ? (
+                      <>
+                        {inviteToken ? (
+                          <button type="button" disabled={joining} onClick={() => void joinRoom()}>
+                            {joining ? "Dołączanie…" : "Dołącz do pokoju"}
+                          </button>
+                        ) : (
+                          <p role="alert">Link jest niepełny. Poproś o ponowne skopiowanie zaproszenia.</p>
+                        )}
+                        <a href="/">Wróć do strony startowej</a>
+                      </>
+                    ) : (
+                      <button type="button" disabled={creating} onClick={() => void createRoom()}>
+                        {creating ? "Tworzenie…" : "Utwórz pokój"}
+                      </button>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </main>
+  );
+}
