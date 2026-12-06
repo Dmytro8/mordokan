@@ -43,6 +43,9 @@ export function LobbyReady({ lobby, onSetReady, onEndMatch }: Props) {
 
   return (
     <div>
+      {phase.kind === "waiting" && phase.interrupted && (
+        <p role="status">Walka została przerwana. Oznaczcie się jako gotowi, aby zacząć od nowa.</p>
+      )}
       <button
         type="button"
         disabled={!self?.characterId || countdownLocked}

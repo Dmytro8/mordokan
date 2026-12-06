@@ -1,5 +1,5 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type LobbyCommand, type LobbyState, type ServerMessage } from "@mordokan/shared";
-import { useEffect, useRef, useState } from "react";
+import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type ArenaSnapshot, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
@@ -12,13 +12,14 @@ export function useRoomConnection(roomId: string | null) {
   const [connection, setConnection] = useState<Connection>({ kind: roomId ? "checking" : "idle" });
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const activeSocket = useRef<WebSocket | null>(null);
+  const arenaSnapshot = useRef<ArenaSnapshot | null>(null);
 
-  function sendCommand(message: LobbyCommand) {
+  const sendCommand = useCallback((message: ClientMessage) => {
     const socket = activeSocket.current;
     if (socket?.readyState !== WebSocket.OPEN) return;
 
     socket.send(JSON.stringify(message));
-  }
+  }, []);
 
   function selectCharacter(characterId: CharacterId) {
     sendCommand({ type: "select-character", characterId });
@@ -92,9 +93,16 @@ export function useRoomConnection(roomId: string | null) {
         let clockSentAt: number | undefined;
         let clockOffset: number | undefined;
         let opponentArrival: number | undefined;
+        let matchId: string | undefined;
         current.onmessage = (event: MessageEvent<string>) => {
           if (controller.signal.aborted || socket !== current) return;
           const message: ServerMessage = JSON.parse(event.data);
+          if (message.type === "arena") {
+            if (message.matchId === matchId && message.tick > (arenaSnapshot.current?.tick ?? -1)) {
+              arenaSnapshot.current = message;
+            }
+            return;
+          }
           if (message.type === "clock") {
             if (clockSentAt === undefined) return;
             // Use the earliest possible local deadline given the round trip.
@@ -104,6 +112,9 @@ export function useRoomConnection(roomId: string | null) {
             return;
           }
           if (message.type !== "lobby") return;
+          const nextMatchId = message.phase.kind === "fighting" ? message.phase.matchId : undefined;
+          if (matchId !== nextMatchId) arenaSnapshot.current = null;
+          matchId = nextMatchId;
           if (clockSentAt === undefined) {
             clockSentAt = performance.now();
             current.send(JSON.stringify({ type: "sync-clock" }));
@@ -120,7 +131,10 @@ export function useRoomConnection(roomId: string | null) {
         };
 
         current.onclose = (event) => {
-          if (activeSocket.current === current) activeSocket.current = null;
+          if (activeSocket.current === current) {
+            activeSocket.current = null;
+            arenaSnapshot.current = null;
+          }
           window.clearTimeout(handshakeTimer);
           if (controller.signal.aborted) return;
           if (event.code === SESSION_REPLACED) {
@@ -145,10 +159,21 @@ export function useRoomConnection(roomId: string | null) {
       controller.abort();
       window.clearTimeout(retryTimer);
       window.clearTimeout(handshakeTimer);
-      if (activeSocket.current === socket) activeSocket.current = null;
+      if (activeSocket.current === socket) {
+        activeSocket.current = null;
+        arenaSnapshot.current = null;
+      }
       socket?.close();
     };
   }, [roomId, connectionAttempt]);
 
-  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect, selectCharacter, setReady, endMatch };
+  return {
+    connection: roomId ? connection : { kind: "idle" } as const,
+    arenaSnapshot,
+    sendMovement: sendCommand,
+    reconnect,
+    selectCharacter,
+    setReady,
+    endMatch,
+  };
 }
