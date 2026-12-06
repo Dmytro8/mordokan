@@ -31,7 +31,11 @@ export function CharacterSelection({ seat, players, onSelect, locked }: Props) {
       ))}
       <p role="status">
         {!opponent
-          ? "Czekasz na drugiego gracza."
+          ? seat === 1 ? "Czekasz na drugiego gracza." : "Łączenie z gospodarzem pokoju…"
+          : seat === 1
+            ? opponent.characterId
+              ? `Gracz 2 dołączył do pokoju i wybrał: ${characterLabels[opponent.characterId]}.`
+              : "Gracz 2 dołączył do pokoju."
           : opponent.characterId
             ? `Drugi gracz wybrał: ${characterLabels[opponent.characterId]}.`
             : "Drugi gracz jeszcze nie wybrał postaci."}
