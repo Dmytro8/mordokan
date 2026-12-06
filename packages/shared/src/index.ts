@@ -1,3 +1,5 @@
+export { MAX_HEALTH, type AttackCommand, type AttackPhase, type Facing, type FighterSnapshot } from "./combat.js";
+
 export const ROOMS_PATH = "/api/rooms";
 export const MAX_PLAYERS = 2;
 export const RESERVATION_MS = 60_000;
