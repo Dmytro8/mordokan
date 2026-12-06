@@ -3,6 +3,7 @@ import {
   ARENA_STEP_MS,
   ARENA_WIDTH,
   FIGHTER_WIDTH,
+  MATCH_DURATION_SECONDS,
   MAX_HEALTH,
   MOVEMENT_REFRESH_MS,
   START_POSITIONS,
@@ -19,6 +20,7 @@ export type ArenaProps = {
   matchId?: string;
   snapshot: RefObject<ArenaSnapshot | null>;
   health?: readonly [number, number];
+  remainingSeconds?: number;
   sendArenaInput(command: ArenaCommand): void;
 };
 
@@ -119,7 +121,10 @@ function movementDirection(keys: ReadonlySet<Arrow>): MovementDirection {
   return keys.has("ArrowLeft") ? -1 : 1;
 }
 
-export function Arena({ seat, matchId, snapshot, health = [MAX_HEALTH, MAX_HEALTH], sendArenaInput }: ArenaProps) {
+export function Arena({
+  seat, matchId, snapshot, health = [MAX_HEALTH, MAX_HEALTH],
+  remainingSeconds = MATCH_DURATION_SECONDS, sendArenaInput,
+}: ArenaProps) {
   const parent = useRef<HTMLDivElement>(null);
   const keys = useRef(new Set<Arrow>());
   const sequence = useRef(0);
@@ -199,7 +204,12 @@ export function Arena({ seat, matchId, snapshot, health = [MAX_HEALTH, MAX_HEALT
 
   return (
     <div>
-      {matchId && <ArenaHealth health={health} />}
+      {matchId && (
+        <>
+          <p role="timer" aria-label="Czas rundy">{remainingSeconds} s</p>
+          <ArenaHealth health={health} />
+        </>
+      )}
       <div
         className="arena"
         ref={parent}

@@ -21,10 +21,11 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
   const autoJoinStarted = useRef<string | null>(null);
-  const { connection, arenaSnapshot, arenaHealth, sendArenaInput, reconnect, selectCharacter, setReady, endMatch } =
+  const { connection, arenaSnapshot, arenaHud, sendArenaInput, reconnect, selectCharacter, setReady } =
     useRoomConnection(attempt?.roomId ?? null);
   const matchId = connection.kind === "connected" && connection.phase.kind === "fighting"
     ? connection.phase.matchId : undefined;
+  const hud = arenaHud?.matchId === matchId ? arenaHud : undefined;
   const inviteUrl = attempt?.inviteUrl ?? "";
   const inviteToken = inviteUrl
     ? new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("invite")
@@ -113,7 +114,8 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
         seat: connection.kind === "connected" ? connection.seat : undefined,
         matchId,
         snapshot: arenaSnapshot,
-        health: arenaHealth?.matchId === matchId ? arenaHealth?.values : undefined,
+        health: hud?.health,
+        remainingSeconds: hud?.remainingSeconds,
         sendArenaInput,
       })}
 
@@ -132,7 +134,7 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
               locked={connection.phase.kind === "fighting"}
               onSelect={selectCharacter}
             />
-            <LobbyReady lobby={connection} onSetReady={setReady} onEndMatch={endMatch} />
+            <LobbyReady lobby={connection} onSetReady={setReady} />
             <InviteLink key={inviteUrl} url={inviteUrl} />
             <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
           </>

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { ARENA_WIDTH, type ArenaSnapshot, type ServerMessage } from "../packages/shared/src/index";
+import { ARENA_WIDTH, START_POSITIONS, type ArenaSnapshot, type ServerMessage } from "../packages/shared/src/index";
 
 const hostConfirmation = "Jesteś w pokoju jako gracz 1.";
 const guestConfirmation = "Jesteś w pokoju jako gracz 2.";
@@ -40,7 +40,7 @@ lobbyTest("gość dołącza przez link, a obaj gracze widzą potwierdzenia", asy
   expect(joinRequests).toEqual([]);
 });
 
-lobbyTest("obaj gracze mogą anulować start i rozegrać rewanż", async ({ players: { host, guest } }) => {
+lobbyTest("obaj gracze mogą anulować odliczanie przed pierwszą walką", async ({ players: { host, guest } }) => {
   await host.getByRole("button", { name: "Postać A" }).click();
   await guest.getByRole("button", { name: "Postać B" }).click();
   await expect(host.getByText(/wybrał: Postać B/)).toBeVisible();
@@ -56,19 +56,7 @@ lobbyTest("obaj gracze mogą anulować start i rozegrać rewanż", async ({ play
   await Promise.all([host, guest].map((player) => expect(player.getByText(/^Start za /)).toBeHidden()));
 
   await guest.getByRole("button", { name: "Gotowy", exact: true }).click();
-  await Promise.all([host, guest].map((player) => expect(player.getByText("Prototypowa walka trwa.")).toBeVisible()));
-  await host.getByRole("button", { name: "Zakończ testową walkę" }).click();
-
-  await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
-  await expect(host.getByText("Drugi gracz chce rewanżu.")).toBeVisible();
-  await expect(host.getByText(/^Rewanż za /)).toBeHidden();
-  await host.getByRole("button", { name: "Poproś o rewanż" }).click();
-  await Promise.all([host, guest].map((player) => expect(player.getByText(/^Rewanż za /)).toBeVisible()));
-  await host.getByRole("button", { name: "Anuluj rewanż" }).click();
-  await expect(guest.getByText("Drugi gracz nie poprosił jeszcze o rewanż.")).toBeVisible();
-  await Promise.all([host, guest].map((player) => expect(player.getByText(/^Rewanż za /)).toBeHidden()));
-  await host.getByRole("button", { name: "Poproś o rewanż" }).click();
-  await Promise.all([host, guest].map((player) => expect(player.getByText("Prototypowa walka trwa.")).toBeVisible()));
+  await Promise.all([host, guest].map((player) => expect(player.getByText("Walka trwa.")).toBeVisible()));
 });
 
 lobbyTest("gracz na miejscu 2 widzi potwierdzenie, gdy ktoś przejmuje zwolnione miejsce 1", async ({
@@ -110,13 +98,13 @@ lobbyTest("spóźniona wiadomość o odliczaniu nie włącza ponownie anulowania
   await host.getByRole("button", { name: "Gotowy", exact: true }).click();
   await guest.getByRole("button", { name: "Gotowy", exact: true }).click();
 
-  await expect(host.getByText("Prototypowa walka trwa.")).toBeVisible();
+  await expect(host.getByText("Walka trwa.")).toBeVisible();
   await expect.poll(() => Boolean(releaseCountdown && releaseFight)).toBe(true);
   releaseCountdown?.();
   await expect(guest.getByText("Rozpoczynanie pojedynku…")).toBeVisible();
   await expect(guest.getByRole("button", { name: "Cofnij gotowość" })).toBeDisabled();
   releaseFight?.();
-  await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
+  await expect(guest.getByText("Walka trwa.")).toBeVisible();
 });
 
 function watchArena(page: Page) {
@@ -131,7 +119,7 @@ function watchArena(page: Page) {
   return () => latest;
 }
 
-lobbyTest("cios pokazuje się obu graczom, a rewanż przywraca pełne zdrowie po nokaucie", async ({
+lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", async ({
   players: { host, guest },
 }) => {
   const hostState = watchArena(host);
@@ -149,6 +137,8 @@ lobbyTest("cios pokazuje się obu graczom, a rewanż przywraca pełne zdrowie po
   }
 
   await expectGuestHealth(100);
+  const timer = (page: Page) => page.getByRole("timer", { name: "Czas rundy" });
+  await Promise.all([host, guest].map((page) => expect(timer(page)).toHaveText("59 s")));
   const arena = host.getByRole("group", { name: "Sterowanie areną" });
   await arena.click();
   await host.keyboard.press("j");
@@ -181,12 +171,36 @@ lobbyTest("cios pokazuje się obu graczom, a rewanż przywraca pełne zdrowie po
 
   const final = guestState();
   expect(final?.fighters[1].lastHitTick).toBe(final?.tick);
-  await host.getByRole("button", { name: "Zakończ testową walkę" }).click();
-  await host.getByRole("button", { name: "Poproś o rewanż" }).click();
+  const result = (page: Page) => page.getByRole("region", { name: "Wynik pojedynku" });
+  await expect(result(host).getByRole("heading", { name: "Wygrana" })).toBeVisible();
+  await expect(result(guest).getByRole("heading", { name: "Przegrana" })).toBeVisible();
+  await Promise.all([host, guest].map((page) => expect(result(page).getByText("Nokaut", { exact: true })).toBeVisible()));
+  await expect(timer(host)).toBeHidden();
+
+  await guest.reload();
+  await expect(result(guest).getByRole("heading", { name: "Przegrana" })).toBeVisible();
+  await expectGuestHealth(0);
   await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await expect(host.getByText("Drugi gracz chce rewanżu.")).toBeVisible();
+  await expect(host.getByText(/^Rewanż za /)).toBeHidden();
+  await host.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await Promise.all([host, guest].map((page) => expect(page.getByText(/^Rewanż za /)).toBeVisible()));
+  await guest.getByRole("button", { name: "Anuluj rewanż" }).click();
+  await expect(host.getByText("Drugi gracz nie poprosił jeszcze o rewanż.")).toBeVisible();
+  await Promise.all([host, guest].map((page) => expect(result(page)).toBeVisible()));
+  await Promise.all([host, guest].map((page) => expect(page.getByText(/^Rewanż za /)).toBeHidden()));
+
+  await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await Promise.all([host, guest].map((page) => expect(timer(page)).toHaveText("60 s")));
+  await Promise.all([host, guest].map((page) => expect(result(page)).toBeHidden()));
   await expect.poll(() => guestState()?.matchId).not.toBe(final?.matchId);
   await expectGuestHealth(100);
-  expect(guestState()?.fighters.map(({ attackPhase }) => attackPhase)).toEqual(["ready", "ready"]);
+  for (const snapshot of [hostState(), guestState()]) {
+    expect(snapshot?.positions).toEqual(START_POSITIONS);
+    expect(snapshot?.fighters.map(({ health, attackPhase }) => ({ health, attackPhase }))).toEqual([
+      { health: 100, attackPhase: "ready" }, { health: 100, attackPhase: "ready" },
+    ]);
+  }
 });
 
 async function renderedPositions(canvas: Locator) {
@@ -233,7 +247,7 @@ lobbyTest("ruch obu graczy jest wspólny, a przejęcie i rozłączenie zachowuj�
     for (const player of [host, guest]) {
       await player.getByRole("button", { name: "Gotowy", exact: true }).click();
     }
-    await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
+    await expect(guest.getByText("Walka trwa.")).toBeVisible();
   }
 
   await readyBoth();
@@ -245,7 +259,7 @@ lobbyTest("ruch obu graczy jest wspólny, a przejęcie i rozłączenie zachowuj�
   await expect(hostArena).toBeFocused();
   await host.keyboard.down("ArrowRight");
   await expect.poll(() => guestState()?.positions[0] ?? 0).toBeGreaterThan(350);
-  await host.getByRole("button", { name: "Zakończ testową walkę" }).focus();
+  await host.getByRole("button", { name: "Opuść pokój" }).focus();
   const tickAtBlur = guestState()?.tick ?? 0;
   await expect.poll(() => guestState()?.tick ?? 0).toBeGreaterThan(tickAtBlur + 2);
   const stopped = guestState()?.positions[0];
@@ -276,7 +290,7 @@ lobbyTest("ruch obu graczy jest wspólny, a przejęcie i rozłączenie zachowuj�
   await expect(host.getByText("Pokój jest otwarty w innej karcie.")).toBeVisible();
   await expect.poll(() => takeoverState()?.positions[0]).toBe(stopped);
   expect(takeoverState()?.matchId).toBe(matchId);
-  await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
+  await expect(guest.getByText("Walka trwa.")).toBeVisible();
   await takeover.close();
 
   await expect(guest.getByText(/^Walka została przerwana/)).toBeVisible();

@@ -1,8 +1,6 @@
-export interface MatchOutcome {
-  reason: "knockout" | "double-knockout" | "timeout";
-  winnerSeat: 1 | 2 | null;
-  health: Record<1 | 2, number>;
-}
+import type { MatchResult } from "@mordokan/shared";
+
+type MatchOutcome = Omit<MatchResult, "matchId">;
 
 // Resolve only after all damage from the tick has been applied.
 export function resolveMatchResult(

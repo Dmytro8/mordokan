@@ -13,6 +13,7 @@ import {
   type ClientMessage,
   type LobbyPhase,
   type LobbyState,
+  type MatchResult,
 } from "@mordokan/shared";
 import { ArenaSimulation } from "./arena-simulation.js";
 import { newToken, readSession, tokenHash } from "./session-credentials.js";
@@ -46,7 +47,8 @@ export class FightRoom extends DurableObject<Env> {
         expires_at INTEGER,
         countdown_ends_at INTEGER,
         started_at INTEGER,
-        finished_at INTEGER
+        finished_at INTEGER,
+        match_result TEXT
       );
 
       CREATE TABLE IF NOT EXISTS seats (
@@ -68,6 +70,7 @@ export class FightRoom extends DurableObject<Env> {
       countdown_ends_at: "INTEGER",
       started_at: "INTEGER",
       finished_at: "INTEGER",
+      match_result: "TEXT",
     });
     const activeMatch = ctx.storage.sql.exec(
       "SELECT id FROM room WHERE started_at IS NOT NULL AND finished_at IS NULL",
@@ -274,25 +277,10 @@ export class FightRoom extends DurableObject<Env> {
       socket.send(JSON.stringify({ type: "clock", serverTime: now }));
       return;
     }
-    if (command?.type !== "select-character" && command?.type !== "set-ready" && command?.type !== "end-match") return;
+    if (command?.type !== "select-character" && command?.type !== "set-ready") return;
 
     const countdownChanged = this.finishCountdown(now);
     const phase = this.lobbyPhase();
-    if (command.type === "end-match") {
-      if (phase.kind === "fighting") {
-        this.ctx.storage.transactionSync(() => {
-          this.ctx.storage.sql.exec(
-            "UPDATE room SET finished_at = ? WHERE id = 1 AND started_at IS NOT NULL AND finished_at IS NULL",
-            now,
-          );
-          this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
-        });
-        this.stopArena();
-      }
-      if (phase.kind === "fighting" || countdownChanged) this.broadcastLobby();
-      return;
-    }
-
     if (countdownChanged) this.broadcastLobby();
     if (phase.kind === "fighting") return;
 
@@ -332,13 +320,15 @@ export class FightRoom extends DurableObject<Env> {
     const room = this.ctx.storage.sql.exec<{
       countdown_ends_at: number | null;
       finished_at: number | null;
+      match_result: string | null;
     }>(
-      "SELECT countdown_ends_at, finished_at FROM room WHERE id = 1",
+      "SELECT countdown_ends_at, finished_at, match_result FROM room WHERE id = 1",
     ).toArray()[0];
+    const result: MatchResult | undefined = room?.match_result ? JSON.parse(room.match_result) : undefined;
     if (room?.countdown_ends_at != null) {
-      return { kind: "countdown", startsAt: room.countdown_ends_at, rematch: room.finished_at !== null };
+      return { kind: "countdown", startsAt: room.countdown_ends_at, rematch: room.finished_at !== null, result };
     }
-    if (room?.finished_at != null) return { kind: "finished" };
+    if (room?.finished_at != null) return { kind: "finished", result };
     return this.fightInterrupted ? { kind: "waiting", interrupted: true } : { kind: "waiting" };
   }
 
@@ -351,7 +341,7 @@ export class FightRoom extends DurableObject<Env> {
   private resetMatchState() {
     this.stopArena();
     this.ctx.storage.sql.exec(
-      "UPDATE room SET countdown_ends_at = NULL, started_at = NULL, finished_at = NULL WHERE id = 1",
+      "UPDATE room SET countdown_ends_at = NULL, started_at = NULL, finished_at = NULL, match_result = NULL WHERE id = 1",
     );
     this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
   }
@@ -366,13 +356,9 @@ export class FightRoom extends DurableObject<Env> {
     else this.cancelStart();
   }
 
-  private stopArenaTimer() {
+  private stopArena() {
     if (this.arenaTimer !== undefined) clearInterval(this.arenaTimer);
     this.arenaTimer = undefined;
-  }
-
-  private stopArena() {
-    this.stopArenaTimer();
     this.arena = undefined;
   }
 
@@ -382,11 +368,22 @@ export class FightRoom extends DurableObject<Env> {
     this.arenaTimer = setInterval(() => {
       const tick = arena.step();
       const snapshot = arena.snapshot();
-      if (arena.knockedOut) this.stopArenaTimer();
-      if (!arena.knockedOut && tick % ARENA_SNAPSHOT_STEPS !== 0 &&
+      const result = arena.result;
+      if (result) {
+        this.ctx.storage.transactionSync(() => {
+          this.ctx.storage.sql.exec(
+            "UPDATE room SET finished_at = ?, match_result = ? WHERE id = 1",
+            Date.now(), JSON.stringify(result),
+          );
+          this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
+        });
+        this.stopArena();
+      }
+      if (!result && tick % ARENA_SNAPSHOT_STEPS !== 0 &&
           !snapshot.fighters.some(({ attackPhase }) => attackPhase === "active")) return;
       const message = JSON.stringify(snapshot);
       for (const socket of this.openSockets()) socket.send(message);
+      if (result) this.broadcastLobby();
     }, ARENA_STEP_MS);
   }
 
@@ -404,7 +401,7 @@ export class FightRoom extends DurableObject<Env> {
     } else {
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec(
-          "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL WHERE id = 1",
+          "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL, match_result = NULL WHERE id = 1",
         );
         this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
       });
