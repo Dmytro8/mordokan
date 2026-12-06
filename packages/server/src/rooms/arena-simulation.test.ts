@@ -79,6 +79,23 @@ it.each([
   expect(fighters[1].health).toBe(health);
 });
 
+it("keeps a tapped direction when it is released before a punch and the next step", () => {
+  const arena = new ArenaSimulation("match-1");
+  for (let sequence = 1; sequence <= 53; sequence++) {
+    arena.applyMovement(1, move(1, sequence));
+    arena.step();
+  }
+  const positions = arena.snapshot().positions;
+  arena.applyMovement(1, move(-1, 54));
+  arena.applyMovement(1, move(0, 55));
+  arena.applyAttack(1, { type: "attack", matchId: "match-1", sequence: 56 });
+  for (let step = 0; step < 6; step++) arena.step();
+
+  expect(arena.snapshot().positions).toEqual(positions);
+  expect(arena.snapshot().fighters[0].facing).toBe(-1);
+  expect(arena.snapshot().fighters[1].health).toBe(100);
+});
+
 it("consumes attack input once and freezes the whole simulation on a knockout", () => {
   const arena = new ArenaSimulation("match-1");
   for (let sequence = 1; sequence <= 55; sequence++) {

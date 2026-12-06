@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ArenaPlayback } from "../arena/arena-playback";
 import { RoomScreen } from "./RoomScreen";
 import { requestJoin } from "./room-api";
 import { useRoomConnection } from "./use-room-connection";
@@ -11,7 +12,7 @@ vi.mock("./room-api", () => ({
 }));
 
 const controls = {
-  arenaSnapshot: { current: null },
+  arenaPlayback: new ArenaPlayback(),
   arenaHealth: undefined,
   sendArenaInput: vi.fn(),
   reconnect: vi.fn(),

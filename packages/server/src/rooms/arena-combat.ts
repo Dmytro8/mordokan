@@ -34,6 +34,10 @@ function attackPhase(fighter: Fighter, tick: number): AttackPhase {
   return "ready";
 }
 
+function attackLocksMovement(fighter: Fighter, tick: number) {
+  return fighter.attackStartsAt === tick + 1 || attackPhase(fighter, tick) !== "ready";
+}
+
 function fighterSnapshot(fighter: Fighter, tick: number): FighterSnapshot {
   return {
     facing: fighter.facing,
@@ -60,17 +64,16 @@ export class ArenaCombat {
     return this.fighters.some((fighter) => fighter.health === 0);
   }
 
-  startAttack(seat: ArenaSeat, tick: number, direction: MovementDirection = 0) {
+  startAttack(seat: ArenaSeat, tick: number) {
     if (this.knockedOut) return;
     const fighter = this.fighters[seat - 1];
-    if (fighter.attackStartsAt === tick + 1 || attackPhase(fighter, tick) !== "ready") return;
-    if (direction !== 0) fighter.facing = direction;
+    if (attackLocksMovement(fighter, tick)) return;
     fighter.attackStartsAt = tick + 1;
   }
 
-  movementDirection(seat: ArenaSeat, direction: MovementDirection, tick: number): MovementDirection {
+  turnForMovement(seat: ArenaSeat, direction: MovementDirection, tick: number): MovementDirection {
     const fighter = this.fighters[seat - 1];
-    if (this.knockedOut || attackPhase(fighter, tick) !== "ready") return 0;
+    if (this.knockedOut || attackLocksMovement(fighter, tick)) return 0;
     if (direction !== 0) fighter.facing = direction;
     return direction;
   }
