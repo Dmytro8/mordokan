@@ -6,12 +6,15 @@
   "scripts": {
     "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
     "build": "wrangler types && tsc --noEmit",
+    "test": "vitest run",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@mordokan/shared": "workspace:*"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "vitest": "^5.1.2",
     "wrangler": "^4.171.0"
   }
 }
