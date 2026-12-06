@@ -4,6 +4,7 @@ export const RESERVATION_MS = 60_000;
 export const EMPTY_ROOM_MS = 15 * 60_000;
 export const SESSION_REPLACED = 4001;
 export const SESSION_ENDED = 4002;
+export const COUNTDOWN_MS = 3000;
 
 export interface CreateRoomResponse {
   roomId: string;
@@ -22,9 +23,22 @@ export interface SelectCharacterMessage {
   characterId: CharacterId;
 }
 
+export interface SetReadyMessage {
+  type: "set-ready";
+  ready: boolean;
+}
+
+export type LobbyCommand = SelectCharacterMessage | SetReadyMessage;
+
+export type LobbyPhase =
+  | { kind: "waiting" }
+  | { kind: "countdown"; startsAt: number }
+  | { kind: "starting" };
+
 export interface LobbyPlayer {
   seat: number;
   characterId: CharacterId | null;
+  ready: boolean;
 }
 
 export interface LobbyState {
@@ -32,4 +46,6 @@ export interface LobbyState {
   playerCount: number;
   seat: number;
   players: LobbyPlayer[];
+  phase: LobbyPhase;
+  serverTime: number;
 }

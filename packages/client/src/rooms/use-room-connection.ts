@@ -1,9 +1,9 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type LobbyState, type SelectCharacterMessage } from "@mordokan/shared";
+import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type LobbyCommand, type LobbyState } from "@mordokan/shared";
 import { useEffect, useRef, useState } from "react";
 
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
-  | ({ kind: "connected" } & LobbyState);
+  | ({ kind: "connected"; receivedAt: number } & LobbyState);
 
 const RETRY_DELAY_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
@@ -13,12 +13,19 @@ export function useRoomConnection(roomId: string | null) {
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const activeSocket = useRef<WebSocket | null>(null);
 
-  function selectCharacter(characterId: CharacterId) {
+  function sendCommand(message: LobbyCommand) {
     const socket = activeSocket.current;
     if (socket?.readyState !== WebSocket.OPEN) return;
 
-    const message: SelectCharacterMessage = { type: "select-character", characterId };
     socket.send(JSON.stringify(message));
+  }
+
+  function selectCharacter(characterId: CharacterId) {
+    sendCommand({ type: "select-character", characterId });
+  }
+
+  function setReady(ready: boolean) {
+    sendCommand({ type: "set-ready", ready });
   }
 
   function reconnect() {
@@ -85,7 +92,7 @@ export function useRoomConnection(roomId: string | null) {
           wasConnected = true;
           retryUntil = undefined;
           activeSocket.current = current;
-          setConnection({ kind: "connected", ...message });
+          setConnection({ ...message, kind: "connected", receivedAt: performance.now() });
         };
 
         current.onclose = (event) => {
@@ -119,5 +126,5 @@ export function useRoomConnection(roomId: string | null) {
     };
   }, [roomId, connectionAttempt]);
 
-  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect, selectCharacter };
+  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect, selectCharacter, setReady };
 }

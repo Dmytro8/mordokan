@@ -7,16 +7,17 @@ const characterLabels: Record<CharacterId, string> = {
 
 type Props = {
   seat: number;
+  locked: boolean;
   players: LobbyPlayer[];
   onSelect(characterId: CharacterId): void;
 };
 
-export function CharacterSelection({ seat, players, onSelect }: Props) {
+export function CharacterSelection({ seat, players, onSelect, locked }: Props) {
   const ownChoice = players.find((player) => player.seat === seat)?.characterId;
   const opponent = players.find((player) => player.seat !== seat);
 
   return (
-    <fieldset>
+    <fieldset disabled={locked}>
       <legend>Wybierz postać</legend>
       {CHARACTERS.map((character) => (
         <button

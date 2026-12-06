@@ -1,14 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   CHARACTERS,
+  COUNTDOWN_MS,
   EMPTY_ROOM_MS,
   MAX_PLAYERS,
   RESERVATION_MS,
   SESSION_ENDED,
   SESSION_REPLACED,
   type CharacterId,
+  type LobbyCommand,
+  type LobbyPhase,
   type LobbyState,
-  type SelectCharacterMessage,
 } from "@mordokan/shared";
 import { newToken, readSession, tokenHash } from "./session-credentials.js";
 
@@ -22,6 +24,7 @@ type Seat = {
   reserved_until: number | null;
   connection_id: string | null;
   character_id: CharacterId | null;
+  ready: number;
 };
 type JoinResult = { kind: "joined"; sessionToken: string } | { kind: "invalid" } | { kind: "full" };
 
@@ -33,7 +36,9 @@ export class FightRoom extends DurableObject<Env> {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         invite_hash TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        expires_at INTEGER
+        expires_at INTEGER,
+        countdown_ends_at INTEGER,
+        started_at INTEGER
       );
 
       CREATE TABLE IF NOT EXISTS seats (
@@ -41,19 +46,32 @@ export class FightRoom extends DurableObject<Env> {
         session_hash TEXT NOT NULL UNIQUE,
         reserved_until INTEGER,
         connection_id TEXT,
-        character_id TEXT
+        character_id TEXT,
+        ready INTEGER NOT NULL DEFAULT 0
       );
     `);
 
-    const columns = ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(seats)").toArray();
-    if (!columns.some(({ name }) => name === "connection_id")) {
-      ctx.storage.sql.exec("ALTER TABLE seats ADD COLUMN connection_id TEXT");
-    }
-    if (!columns.some(({ name }) => name === "character_id")) {
-      ctx.storage.sql.exec("ALTER TABLE seats ADD COLUMN character_id TEXT");
-    }
+    this.addMissingColumns("seats", {
+      connection_id: "TEXT",
+      character_id: "TEXT",
+      ready: "INTEGER NOT NULL DEFAULT 0",
+    });
+    this.addMissingColumns("room", {
+      countdown_ends_at: "INTEGER",
+      started_at: "INTEGER",
+    });
     if (this.reserveDisconnectedSeats(Date.now())) {
       ctx.blockConcurrencyWhile(() => this.scheduleCleanup());
+    }
+  }
+
+  private addMissingColumns(table: "room" | "seats", definitions: Record<string, string>) {
+    const sql = this.ctx.storage.sql;
+    const columns = sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
+    for (const [name, definition] of Object.entries(definitions)) {
+      if (!columns.some((column) => column.name === name)) {
+        sql.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      }
     }
   }
 
@@ -135,6 +153,7 @@ export class FightRoom extends DurableObject<Env> {
     if (seat) {
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec("DELETE FROM seats WHERE session_hash = ?", hash);
+        this.cancelStart();
         this.expireIfEmpty(now);
       });
 
@@ -200,36 +219,97 @@ export class FightRoom extends DurableObject<Env> {
       previous.close(SESSION_REPLACED, "Session opened in another tab");
     }
 
+    this.finishCountdown(Date.now());
     this.broadcastLobby();
     await this.scheduleCleanup();
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+  override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     if (typeof message !== "string" || message.length > 256) return;
 
-    let selection: Partial<SelectCharacterMessage> | null;
+    let command: LobbyCommand | null;
     try {
-      selection = JSON.parse(message);
+      command = JSON.parse(message);
     } catch {
       return;
     }
-    if (selection?.type !== "select-character") return;
-    const characterId = CHARACTERS.find((character) => character === selection.characterId);
-    if (!characterId) return;
+    if (command?.type !== "select-character" && command?.type !== "set-ready") return;
 
     const sessionHash = socket.deserializeAttachment();
     if (typeof sessionHash !== "string" || socket.readyState !== WebSocket.READY_STATE_OPEN) return;
 
     const seat = this.activeSeat(sessionHash);
-    if (!seat || seat.character_id === characterId) return;
+    if (!seat) return;
+    const now = Date.now();
+    const finished = this.finishCountdown(now);
+    if (this.lobbyPhase().kind === "starting") {
+      if (finished) this.broadcastLobby();
+      return;
+    }
 
-    this.ctx.storage.sql.exec(
-      "UPDATE seats SET character_id = ? WHERE session_hash = ?",
-      characterId,
-      sessionHash,
-    );
+    const sql = this.ctx.storage.sql;
+    if (command.type === "select-character") {
+      const characterId = CHARACTERS.find((character) => character === command.characterId);
+      if (!characterId || seat.character_id === characterId) return;
+
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("UPDATE seats SET character_id = ?, ready = 0 WHERE session_hash = ?", characterId, sessionHash);
+        this.cancelStart();
+      });
+    } else {
+      if (typeof command.ready !== "boolean" || (command.ready && !seat.character_id) ||
+          Boolean(seat.ready) === command.ready) return;
+
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("UPDATE seats SET ready = ? WHERE session_hash = ?", Number(command.ready), sessionHash);
+        if (!command.ready) {
+          this.cancelStart();
+        } else {
+          const players = this.connectedPlayers();
+          if (players.length === MAX_PLAYERS && players.every(({ seat }) => seat.ready && seat.character_id)) {
+            sql.exec(
+              "UPDATE room SET countdown_ends_at = ? WHERE id = 1 AND countdown_ends_at IS NULL AND started_at IS NULL",
+              now + COUNTDOWN_MS,
+            );
+          }
+        }
+      });
+    }
+
     this.broadcastLobby();
+    await this.scheduleCleanup();
+  }
+
+  private lobbyPhase(): LobbyPhase {
+    const room = this.ctx.storage.sql.exec<{ countdown_ends_at: number | null; started_at: number | null }>(
+      "SELECT countdown_ends_at, started_at FROM room WHERE id = 1",
+    ).toArray()[0];
+    if (room?.started_at != null) return { kind: "starting" };
+    if (room?.countdown_ends_at != null) return { kind: "countdown", startsAt: room.countdown_ends_at };
+    return { kind: "waiting" };
+  }
+
+  private cancelStart() {
+    this.ctx.storage.sql.exec(
+      `UPDATE room SET countdown_ends_at = NULL, started_at = NULL
+       WHERE id = 1 AND (countdown_ends_at IS NOT NULL OR started_at IS NOT NULL)`,
+    );
+  }
+
+  private finishCountdown(now: number): boolean {
+    const phase = this.lobbyPhase();
+    if (phase.kind !== "countdown" || phase.startsAt > now) return false;
+
+    const players = this.connectedPlayers();
+    if (players.length !== MAX_PLAYERS || !players.every(({ seat }) => seat.ready && seat.character_id)) {
+      this.cancelStart();
+    } else {
+      this.ctx.storage.sql.exec(
+        "UPDATE room SET started_at = countdown_ends_at, countdown_ends_at = NULL WHERE id = 1",
+      );
+    }
+    return true;
   }
 
   override async webSocketClose(socket: WebSocket) {
@@ -238,11 +318,14 @@ export class FightRoom extends DurableObject<Env> {
 
     const [tag] = this.ctx.getTags(socket);
     if (!this.openSockets(tag).some((other) => other !== socket)) {
-      this.ctx.storage.sql.exec(
-        "UPDATE seats SET reserved_until = ? WHERE session_hash = ? AND reserved_until IS NULL",
-        Date.now() + RESERVATION_MS,
-        sessionHash,
-      );
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          "UPDATE seats SET reserved_until = ?, ready = 0 WHERE session_hash = ? AND reserved_until IS NULL",
+          Date.now() + RESERVATION_MS,
+          sessionHash,
+        );
+        this.cancelStart();
+      });
     }
     this.broadcastLobby(socket);
     await this.scheduleCleanup();
@@ -255,8 +338,9 @@ export class FightRoom extends DurableObject<Env> {
 
   override async alarm() {
     const now = Date.now();
-    this.reserveDisconnectedSeats(now);
+    const disconnected = this.reserveDisconnectedSeats(now);
     this.clearExpired(now);
+    if (this.finishCountdown(now) || disconnected) this.broadcastLobby();
     await this.scheduleCleanup();
   }
 
@@ -264,8 +348,13 @@ export class FightRoom extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const connected = sql.exec<Seat>("SELECT * FROM seats WHERE reserved_until IS NULL").toArray();
     const disconnected = connected.filter(({ seat }) => this.openSockets(`seat:${seat}`).length === 0);
-    for (const { seat } of disconnected) {
-      sql.exec("UPDATE seats SET reserved_until = ? WHERE seat = ?", now + RESERVATION_MS, seat);
+    if (disconnected.length > 0) {
+      this.ctx.storage.transactionSync(() => {
+        for (const { seat } of disconnected) {
+          sql.exec("UPDATE seats SET reserved_until = ?, ready = 0 WHERE seat = ?", now + RESERVATION_MS, seat);
+        }
+        this.cancelStart();
+      });
     }
     return disconnected.length > 0;
   }
@@ -301,6 +390,8 @@ export class FightRoom extends DurableObject<Env> {
         SELECT expires_at AS deadline FROM room
         UNION ALL
         SELECT reserved_until FROM seats
+        UNION ALL
+        SELECT countdown_ends_at FROM room
       )
     `).one().deadline;
 
@@ -324,17 +415,27 @@ export class FightRoom extends DurableObject<Env> {
     return this.ctx.getWebSockets(tag).filter((socket) => socket.readyState === WebSocket.READY_STATE_OPEN);
   }
 
-  private broadcastLobby(exclude?: WebSocket) {
+  private connectedPlayers(exclude?: WebSocket) {
     const lobbySeats = this.ctx.storage.sql.exec<Seat>("SELECT * FROM seats ORDER BY seat").toArray();
-    const connected = this.openSockets().filter((socket) => socket !== exclude).flatMap((socket) => {
+    return this.openSockets().filter((socket) => socket !== exclude).flatMap((socket) => {
       const sessionHash = socket.deserializeAttachment();
       const seat = lobbySeats.find((candidate) => candidate.session_hash === sessionHash);
       return seat ? [{ socket, seat }] : [];
     });
-    const players = connected.map(({ seat }) => ({ seat: seat.seat, characterId: seat.character_id }));
+  }
+
+  private broadcastLobby(exclude?: WebSocket) {
+    const connected = this.connectedPlayers(exclude);
+    const players = connected.map(({ seat }) => ({
+      seat: seat.seat,
+      characterId: seat.character_id,
+      ready: Boolean(seat.ready),
+    }));
+    const phase = this.lobbyPhase();
+    const serverTime = Date.now();
 
     for (const { socket, seat } of connected) {
-      const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players };
+      const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players, phase, serverTime };
       socket.send(JSON.stringify(state));
     }
   }

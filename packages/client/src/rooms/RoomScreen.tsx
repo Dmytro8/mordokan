@@ -1,6 +1,7 @@
 import { MAX_PLAYERS } from "@mordokan/shared";
 import { useState, type ReactNode } from "react";
 import { CharacterSelection } from "./CharacterSelection";
+import { LobbyReady } from "./LobbyReady";
 import { InviteLink } from "./InviteLink";
 import { requestJoin, requestLeave, requestRoom } from "./room-api";
 import { useRoomConnection } from "./use-room-connection";
@@ -18,7 +19,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   const [joining, setJoining] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
-  const { connection, reconnect, selectCharacter } = useRoomConnection(attempt?.roomId ?? null);
+  const { connection, reconnect, selectCharacter, setReady } = useRoomConnection(attempt?.roomId ?? null);
   const inviteUrl = attempt?.inviteUrl ?? "";
   const inviteToken = inviteUrl
     ? new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("invite")
@@ -105,7 +106,13 @@ export function RoomScreen({ children }: { children: ReactNode }) {
         ) : connection.kind === "connected" ? (
           <>
             <p role="status">Jesteś w pokoju jako gracz {connection.seat}.</p>
-            <CharacterSelection seat={connection.seat} players={connection.players} onSelect={selectCharacter} />
+            <CharacterSelection
+              seat={connection.seat}
+              players={connection.players}
+              locked={connection.phase.kind === "starting"}
+              onSelect={selectCharacter}
+            />
+            <LobbyReady lobby={connection} onSetReady={setReady} />
             <InviteLink key={inviteUrl} url={inviteUrl} />
             <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
           </>
