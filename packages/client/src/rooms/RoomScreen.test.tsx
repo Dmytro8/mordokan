@@ -10,7 +10,15 @@ vi.mock("./room-api", () => ({
   requestRoom: vi.fn(),
 }));
 
-const controls = { reconnect: vi.fn(), selectCharacter: vi.fn(), setReady: vi.fn(), endMatch: vi.fn() };
+const controls = {
+  arenaSnapshot: { current: null },
+  arenaHealth: undefined,
+  sendArenaInput: vi.fn(),
+  reconnect: vi.fn(),
+  selectCharacter: vi.fn(),
+  setReady: vi.fn(),
+  endMatch: vi.fn(),
+};
 
 vi.mock("./use-room-connection", () => ({ useRoomConnection: vi.fn() }));
 
@@ -31,7 +39,7 @@ describe("RoomScreen invitation handling", () => {
   it("automatically joins when opening a valid invitation link", async () => {
     vi.mocked(requestJoin).mockResolvedValue("joined");
 
-    render(<RoomScreen>arena</RoomScreen>);
+    render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
     await waitFor(() => expect(requestJoin).toHaveBeenCalledWith("test-room", "test-token"));
     expect(screen.queryByRole("button", { name: "Dołącz do pokoju" })).not.toBeInTheDocument();
@@ -45,10 +53,10 @@ describe("RoomScreen invitation handling", () => {
         kind: "connected", type: "lobby", playerCount: 1, seat: 1, players: [{ seat: 1, characterId: null, ready: false }],
         phase: { kind: "waiting" }, serverTime: Date.now(),
       },
-      reconnect: vi.fn(), selectCharacter: vi.fn(), setReady: vi.fn(), endMatch: vi.fn(),
+      ...controls,
     });
 
-    render(<RoomScreen>arena</RoomScreen>);
+    render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
     await waitFor(() => expect(screen.getByText("Jesteś w pokoju jako gracz 1.")).toBeInTheDocument());
     expect(requestJoin).not.toHaveBeenCalled();
@@ -61,10 +69,10 @@ describe("RoomScreen invitation handling", () => {
         players: [{ seat: 1, characterId: null, ready: false }, { seat: 2, characterId: null, ready: false }],
         phase: { kind: "waiting" }, serverTime: Date.now(),
       },
-      reconnect: vi.fn(), selectCharacter: vi.fn(), setReady: vi.fn(), endMatch: vi.fn(),
+      ...controls,
     });
 
-    render(<RoomScreen>arena</RoomScreen>);
+    render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
     expect(screen.getByText("Jesteś w pokoju jako gracz 2.")).toBeInTheDocument();
   });
@@ -76,10 +84,10 @@ describe("RoomScreen invitation handling", () => {
         players: [{ seat: 1, characterId: null, ready: false }, { seat: 2, characterId: null, ready: false }],
         phase: { kind: "waiting" }, serverTime: Date.now(),
       },
-      reconnect: vi.fn(), selectCharacter: vi.fn(), setReady: vi.fn(), endMatch: vi.fn(),
+      ...controls,
     });
 
-    render(<RoomScreen>arena</RoomScreen>);
+    render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
     expect(screen.getByText("Gracz 2 dołączył do pokoju.")).toBeInTheDocument();
   });
@@ -92,7 +100,7 @@ describe("RoomScreen invitation handling", () => {
     }
     join.mockResolvedValueOnce("joined");
 
-    render(<RoomScreen>arena</RoomScreen>);
+    render(<RoomScreen>{() => "arena"}</RoomScreen>);
     const retry = await screen.findByRole("button", { name: "Spróbuj dołączyć ponownie" });
     expect(screen.getByRole("alert")).toBeVisible();
     expect(join).toHaveBeenCalledTimes(1);

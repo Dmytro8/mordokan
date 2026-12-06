@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { ARENA_WIDTH, type ArenaSnapshot, type ServerMessage } from "../packages/shared/src/index";
 
 const hostConfirmation = "Jesteś w pokoju jako gracz 1.";
 const guestConfirmation = "Jesteś w pokoju jako gracz 2.";
@@ -116,4 +117,171 @@ lobbyTest("spóźniona wiadomość o odliczaniu nie włącza ponownie anulowania
   await expect(guest.getByRole("button", { name: "Cofnij gotowość" })).toBeDisabled();
   releaseFight?.();
   await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
+});
+
+function watchArena(page: Page) {
+  let latest: ArenaSnapshot | undefined;
+  page.on("websocket", (socket) => {
+    if (!new URL(socket.url()).pathname.startsWith("/api/rooms/")) return;
+    socket.on("framereceived", ({ payload }) => {
+      const message: ServerMessage = JSON.parse(String(payload));
+      if (message.type === "arena") latest = message;
+    });
+  });
+  return () => latest;
+}
+
+lobbyTest("cios pokazuje się obu graczom, a rewanż przywraca pełne zdrowie po nokaucie", async ({
+  players: { host, guest },
+}) => {
+  const hostState = watchArena(host);
+  const guestState = watchArena(guest);
+  await Promise.all([host.reload(), guest.reload()]);
+  await host.getByRole("button", { name: "Postać A" }).click();
+  await guest.getByRole("button", { name: "Postać B" }).click();
+  await host.getByRole("button", { name: "Gotowy", exact: true }).click();
+  await guest.getByRole("button", { name: "Gotowy", exact: true }).click();
+
+  async function expectGuestHealth(value: number) {
+    await Promise.all([host, guest].map((page) =>
+      expect(page.getByRole("progressbar", { name: "Zdrowie gracza 2" })).toHaveAttribute("value", String(value)),
+    ));
+  }
+
+  await expectGuestHealth(100);
+  const arena = host.getByRole("group", { name: "Sterowanie areną" });
+  await arena.click();
+  await host.keyboard.press("j");
+  await expect.poll(() => guestState()?.fighters[0].attackPhase, { intervals: [25] }).toBe("windup");
+  await expect.poll(() => guestState()?.fighters[0].attackPhase).toBe("ready");
+  await expectGuestHealth(100);
+
+  await host.keyboard.down("ArrowRight");
+  await expect.poll(() => {
+    const snapshot = guestState();
+    return snapshot ? snapshot.positions[1] - snapshot.positions[0] : Infinity;
+  }).toBeLessThanOrEqual(60);
+  await host.keyboard.up("ArrowRight");
+
+  await host.keyboard.down("j");
+  await expectGuestHealth(80);
+  expect(hostState()?.fighters[1].lastHitTick).toBe(guestState()?.fighters[1].lastHitTick);
+  await expect.poll(() => guestState()?.fighters[0].attackPhase).toBe("ready");
+  const tickBeforeRepeat = guestState()!.tick;
+  await host.keyboard.down("j");
+  await expect.poll(() => guestState()!.tick).toBeGreaterThan(tickBeforeRepeat + 6);
+  await expectGuestHealth(80);
+  await host.keyboard.up("j");
+
+  for (const health of [60, 40, 20, 0]) {
+    await host.keyboard.press("j");
+    await expectGuestHealth(health);
+    if (health > 0) await expect.poll(() => guestState()?.fighters[0].attackPhase).toBe("ready");
+  }
+
+  const final = guestState();
+  expect(final?.fighters[1].lastHitTick).toBe(final?.tick);
+  await host.getByRole("button", { name: "Zakończ testową walkę" }).click();
+  await host.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await expect.poll(() => guestState()?.matchId).not.toBe(final?.matchId);
+  await expectGuestHealth(100);
+  expect(guestState()?.fighters.map(({ attackPhase }) => attackPhase)).toEqual(["ready", "ready"]);
+});
+
+async function renderedPositions(canvas: Locator) {
+  const screenshot = await canvas.screenshot({ scale: "css" });
+  return canvas.page().evaluate(async ({ png, width }) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+
+    const imageCanvas = document.createElement("canvas");
+    imageCanvas.width = image.naturalWidth;
+    imageCanvas.height = image.naturalHeight;
+    const context = imageCanvas.getContext("2d");
+    if (!context) throw new Error("Could not read arena screenshot");
+    context.drawImage(image, 0, 0);
+
+    // Sample a horizontal row through the colored interiors of both fighters.
+    const fighterRow = Math.round(imageCanvas.height * 318 / 520);
+    const pixels = context.getImageData(0, fighterRow, imageCanvas.width, 1).data;
+    return [[0xf1, 0x68, 0x61], [0x69, 0xc6, 0xd6]].map(([red, green, blue]) => {
+      let total = 0;
+      let count = 0;
+      for (let x = 0; x < imageCanvas.width; x++) {
+        const index = x * 4;
+        if (pixels[index] !== red || pixels[index + 1] !== green || pixels[index + 2] !== blue) continue;
+        total += x + 0.5;
+        count++;
+      }
+      return count ? total / count * width / imageCanvas.width : null;
+    });
+  }, { png: screenshot.toString("base64"), width: ARENA_WIDTH });
+}
+
+lobbyTest("ruch obu graczy jest wspólny, a przejęcie i rozłączenie zachowują reguły pokoju", async ({
+  players: { host, guest },
+}) => {
+  const hostState = watchArena(host);
+  const guestState = watchArena(guest);
+  await Promise.all([host.reload(), guest.reload()]);
+  await host.getByRole("button", { name: "Postać A" }).click();
+  await guest.getByRole("button", { name: "Postać A" }).click();
+
+  async function readyBoth() {
+    for (const player of [host, guest]) {
+      await player.getByRole("button", { name: "Gotowy", exact: true }).click();
+    }
+    await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
+  }
+
+  await readyBoth();
+  await expect.poll(() => guestState()?.positions).toEqual([250, 710]);
+  const matchId = guestState()?.matchId;
+
+  const hostArena = host.getByRole("group", { name: "Sterowanie areną" });
+  await hostArena.click();
+  await expect(hostArena).toBeFocused();
+  await host.keyboard.down("ArrowRight");
+  await expect.poll(() => guestState()?.positions[0] ?? 0).toBeGreaterThan(350);
+  await host.getByRole("button", { name: "Zakończ testową walkę" }).focus();
+  const tickAtBlur = guestState()?.tick ?? 0;
+  await expect.poll(() => guestState()?.tick ?? 0).toBeGreaterThan(tickAtBlur + 2);
+  const stopped = guestState()?.positions[0];
+  await host.keyboard.up("ArrowRight");
+
+  const guestArena = guest.getByRole("group", { name: "Sterowanie areną" });
+  await guestArena.focus();
+  await guest.keyboard.down("ArrowRight");
+  await expect.poll(() => hostState()?.positions[1] ?? 0).toBeGreaterThan(760);
+  await guest.keyboard.up("ArrowRight");
+  const tickAtRelease = hostState()?.tick ?? 0;
+  await expect.poll(() => hostState()?.tick ?? 0).toBeGreaterThan(tickAtRelease + 2);
+  const settled = hostState();
+  if (!settled) throw new Error("Missing authoritative fighter positions");
+  expect(settled.positions[0]).toBe(stopped);
+  await expect.poll(() => guestState()?.positions).toEqual(settled.positions);
+
+  for (const [player, arena] of [["host", hostArena], ["guest", guestArena]] as const) {
+    await expect.poll(async () => {
+      const positions = await renderedPositions(arena.locator("canvas"));
+      return positions.map((x, index) => x !== null && Math.abs(x - settled.positions[index]) < 3);
+    }, { message: `${player} sees both fighters at the server positions` }).toEqual([true, true]);
+  }
+
+  const takeover = await host.context().newPage();
+  const takeoverState = watchArena(takeover);
+  await takeover.goto(host.url());
+  await expect(host.getByText("Pokój jest otwarty w innej karcie.")).toBeVisible();
+  await expect.poll(() => takeoverState()?.positions[0]).toBe(stopped);
+  expect(takeoverState()?.matchId).toBe(matchId);
+  await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
+  await takeover.close();
+
+  await expect(guest.getByText(/^Walka została przerwana/)).toBeVisible();
+  await host.getByRole("button", { name: "Przejmij połączenie" }).click();
+  await readyBoth();
+  await expect.poll(() => guestState()?.matchId).not.toBe(matchId);
+  expect(guestState()?.positions).toEqual([250, 710]);
 });

@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  ARENA_SNAPSHOT_STEPS,
+  ARENA_STEP_MS,
   CHARACTERS,
   COUNTDOWN_MS,
   EMPTY_ROOM_MS,
@@ -8,10 +10,11 @@ import {
   SESSION_ENDED,
   SESSION_REPLACED,
   type CharacterId,
-  type LobbyCommand,
+  type ClientMessage,
   type LobbyPhase,
   type LobbyState,
 } from "@mordokan/shared";
+import { ArenaSimulation } from "./arena-simulation.js";
 import { newToken, readSession, tokenHash } from "./session-credentials.js";
 
 const HOST_SEAT = 1;
@@ -29,6 +32,10 @@ type Seat = {
 type JoinResult = { kind: "joined"; sessionToken: string } | { kind: "invalid" } | { kind: "full" };
 
 export class FightRoom extends DurableObject<Env> {
+  private arena: ArenaSimulation | undefined;
+  private arenaTimer: ReturnType<typeof setInterval> | undefined;
+  private fightInterrupted = false;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
@@ -62,7 +69,13 @@ export class FightRoom extends DurableObject<Env> {
       started_at: "INTEGER",
       finished_at: "INTEGER",
     });
-    if (this.reserveDisconnectedSeats(Date.now())) {
+    const activeMatch = ctx.storage.sql.exec(
+      "SELECT id FROM room WHERE started_at IS NOT NULL AND finished_at IS NULL",
+    ).toArray().length > 0;
+    if (activeMatch) ctx.storage.transactionSync(() => this.interruptFight());
+    const disconnected = this.reserveDisconnectedSeats(Date.now());
+    if (activeMatch) this.broadcastLobby();
+    if (disconnected) {
       ctx.blockConcurrencyWhile(() => this.scheduleCleanup());
     }
   }
@@ -155,7 +168,8 @@ export class FightRoom extends DurableObject<Env> {
     if (seat) {
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec("DELETE FROM seats WHERE session_hash = ?", hash);
-        this.resetMatchState();
+        if (this.arena) this.interruptFight();
+        else this.resetMatchState();
         this.expireIfEmpty(now);
       });
 
@@ -207,6 +221,11 @@ export class FightRoom extends DurableObject<Env> {
 
     const tag = `seat:${seat.seat}`;
     const previousSockets = this.openSockets(tag);
+    if (this.arena && previousSockets.length === 0) {
+      this.ctx.storage.transactionSync(() => this.interruptFight());
+    } else {
+      this.arena?.clearInput(seat.seat === HOST_SEAT ? 1 : 2);
+    }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [tag]);
     server.serializeAttachment(sessionHash);
@@ -230,7 +249,7 @@ export class FightRoom extends DurableObject<Env> {
   override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     if (typeof message !== "string" || message.length > 256) return;
 
-    let command: LobbyCommand | null;
+    let command: ClientMessage | null;
     try {
       command = JSON.parse(message);
     } catch {
@@ -238,6 +257,15 @@ export class FightRoom extends DurableObject<Env> {
     }
     const sessionHash = socket.deserializeAttachment();
     if (typeof sessionHash !== "string" || socket.readyState !== WebSocket.READY_STATE_OPEN) return;
+
+    if (command?.type === "move" || command?.type === "attack") {
+      const [tag] = this.ctx.getTags(socket);
+      if (tag !== "seat:1" && tag !== "seat:2") return;
+      const seat = tag === "seat:1" ? 1 : 2;
+      if (command.type === "move") this.arena?.applyMovement(seat, command);
+      else this.arena?.applyAttack(seat, command);
+      return;
+    }
 
     const seat = this.activeSeat(sessionHash);
     if (!seat) return;
@@ -259,6 +287,7 @@ export class FightRoom extends DurableObject<Env> {
           );
           this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
         });
+        this.stopArena();
       }
       if (phase.kind === "fighting" || countdownChanged) this.broadcastLobby();
       return;
@@ -287,6 +316,7 @@ export class FightRoom extends DurableObject<Env> {
         } else {
           if (this.bothPlayersReady()) {
             sql.exec("UPDATE room SET countdown_ends_at = ? WHERE id = 1 AND countdown_ends_at IS NULL", now + COUNTDOWN_MS);
+            this.fightInterrupted = false;
           }
         }
       });
@@ -297,19 +327,19 @@ export class FightRoom extends DurableObject<Env> {
   }
 
   private lobbyPhase(): LobbyPhase {
+    if (this.arena) return { kind: "fighting", matchId: this.arena.matchId };
+
     const room = this.ctx.storage.sql.exec<{
       countdown_ends_at: number | null;
-      started_at: number | null;
       finished_at: number | null;
     }>(
-      "SELECT countdown_ends_at, started_at, finished_at FROM room WHERE id = 1",
+      "SELECT countdown_ends_at, finished_at FROM room WHERE id = 1",
     ).toArray()[0];
     if (room?.countdown_ends_at != null) {
       return { kind: "countdown", startsAt: room.countdown_ends_at, rematch: room.finished_at !== null };
     }
     if (room?.finished_at != null) return { kind: "finished" };
-    if (room?.started_at != null) return { kind: "fighting" };
-    return { kind: "waiting" };
+    return this.fightInterrupted ? { kind: "waiting", interrupted: true } : { kind: "waiting" };
   }
 
   private cancelStart() {
@@ -319,10 +349,45 @@ export class FightRoom extends DurableObject<Env> {
   }
 
   private resetMatchState() {
+    this.stopArena();
     this.ctx.storage.sql.exec(
       "UPDATE room SET countdown_ends_at = NULL, started_at = NULL, finished_at = NULL WHERE id = 1",
     );
     this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
+  }
+
+  private interruptFight() {
+    this.resetMatchState();
+    this.fightInterrupted = true;
+  }
+
+  private onSeatDisconnected() {
+    if (this.arena) this.interruptFight();
+    else this.cancelStart();
+  }
+
+  private stopArenaTimer() {
+    if (this.arenaTimer !== undefined) clearInterval(this.arenaTimer);
+    this.arenaTimer = undefined;
+  }
+
+  private stopArena() {
+    this.stopArenaTimer();
+    this.arena = undefined;
+  }
+
+  private startArena() {
+    const arena = new ArenaSimulation(crypto.randomUUID());
+    this.arena = arena;
+    this.arenaTimer = setInterval(() => {
+      const tick = arena.step();
+      const snapshot = arena.snapshot();
+      if (arena.knockedOut) this.stopArenaTimer();
+      if (!arena.knockedOut && tick % ARENA_SNAPSHOT_STEPS !== 0 &&
+          !snapshot.fighters.some(({ attackPhase }) => attackPhase === "active")) return;
+      const message = JSON.stringify(snapshot);
+      for (const socket of this.openSockets()) socket.send(message);
+    }, ARENA_STEP_MS);
   }
 
   private bothPlayersReady() {
@@ -343,6 +408,7 @@ export class FightRoom extends DurableObject<Env> {
         );
         this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
       });
+      this.startArena();
     }
     return true;
   }
@@ -359,7 +425,7 @@ export class FightRoom extends DurableObject<Env> {
           Date.now() + RESERVATION_MS,
           sessionHash,
         );
-        this.cancelStart();
+        this.onSeatDisconnected();
       });
     }
     this.broadcastLobby(socket);
@@ -388,7 +454,7 @@ export class FightRoom extends DurableObject<Env> {
         for (const { seat } of disconnected) {
           sql.exec("UPDATE seats SET reserved_until = ?, ready = 0 WHERE seat = ?", now + RESERVATION_MS, seat);
         }
-        this.cancelStart();
+        this.onSeatDisconnected();
       });
     }
     return disconnected.length > 0;
@@ -471,10 +537,12 @@ export class FightRoom extends DurableObject<Env> {
     }));
     const phase = this.lobbyPhase();
     const serverTime = Date.now();
+    const snapshot = this.arena && JSON.stringify(this.arena.snapshot());
 
     for (const { socket, seat } of connected) {
       const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players, phase, serverTime, joinedSeat };
       socket.send(JSON.stringify(state));
+      if (snapshot) socket.send(snapshot);
     }
   }
 }

@@ -4,7 +4,7 @@ import { RoomScreen } from "./rooms/RoomScreen";
 export function App() {
   return (
     <RoomScreen>
-      <Arena />
+      {(props) => <Arena {...props} />}
     </RoomScreen>
   );
 }
