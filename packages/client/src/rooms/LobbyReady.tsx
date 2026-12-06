@@ -1,29 +1,36 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import type { LobbyState } from "@mordokan/shared";
 
 type Props = {
-  lobby: LobbyState & { receivedAt: number };
+  lobby: LobbyState & { clockOffset?: number };
   onSetReady(ready: boolean): void;
   onEndMatch(): void;
 };
 
-function Countdown({ until, label }: { until: number; label: string }) {
+function useRemainingSeconds(until: number | undefined) {
   const [now, setNow] = useState(() => performance.now());
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (until === undefined) return;
+    setNow(performance.now());
     const timer = window.setInterval(() => setNow(performance.now()), 100);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [until]);
 
-  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
-  return <p role="status">{seconds > 0 ? `${label} ${seconds}…` : "Rozpoczynanie pojedynku…"}</p>;
+  return until === undefined ? undefined : Math.max(0, Math.ceil((until - now) / 1000));
 }
 
 export function LobbyReady({ lobby, onSetReady, onEndMatch }: Props) {
-  const { phase, players, seat, serverTime, receivedAt } = lobby;
+  const { phase, players, seat, clockOffset } = lobby;
   const self = players.find((player) => player.seat === seat);
   const opponent = players.find((player) => player.seat !== seat);
   const rematch = phase.kind === "finished" || (phase.kind === "countdown" && phase.rematch);
+
+  const until = phase.kind === "countdown" && clockOffset !== undefined
+    ? phase.startsAt + clockOffset
+    : undefined;
+  const seconds = useRemainingSeconds(until);
+  const countdownLocked = phase.kind === "countdown" && (seconds === undefined || seconds === 0);
 
   if (phase.kind === "fighting") {
     return (
@@ -38,9 +45,11 @@ export function LobbyReady({ lobby, onSetReady, onEndMatch }: Props) {
     <div>
       <button
         type="button"
-        disabled={!self?.characterId}
+        disabled={!self?.characterId || countdownLocked}
         aria-pressed={self?.ready ?? false}
-        onClick={() => onSetReady(!self?.ready)}
+        onClick={() => {
+          if (until === undefined || performance.now() < until) onSetReady(!self?.ready);
+        }}
       >
         {self?.ready
           ? rematch ? "Anuluj rewanż" : "Cofnij gotowość"
@@ -52,11 +61,11 @@ export function LobbyReady({ lobby, onSetReady, onEndMatch }: Props) {
           : rematch ? "Drugi gracz nie poprosił jeszcze o rewanż." : "Drugi gracz nie jest gotowy."}
       </p>}
       {phase.kind === "countdown" && (
-        <Countdown
-          key={phase.startsAt}
-          label={phase.rematch ? "Rewanż za" : "Start za"}
-          until={receivedAt + phase.startsAt - serverTime}
-        />
+        <p role="status">
+          {seconds === undefined ? "Synchronizacja odliczania…" : seconds > 0
+            ? `${rematch ? "Rewanż za" : "Start za"} ${seconds}…`
+            : "Rozpoczynanie pojedynku…"}
+        </p>
       )}
     </div>
   );

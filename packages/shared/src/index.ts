@@ -32,7 +32,7 @@ export interface EndMatchMessage {
   type: "end-match";
 }
 
-export type LobbyCommand = SelectCharacterMessage | SetReadyMessage | EndMatchMessage;
+export type LobbyCommand = SelectCharacterMessage | SetReadyMessage | EndMatchMessage | { type: "sync-clock" };
 
 export type LobbyPhase =
   | { kind: "waiting" }
@@ -46,6 +46,8 @@ export interface LobbyPlayer {
   ready: boolean;
 }
 
+export type ServerMessage = LobbyState | { type: "clock"; serverTime: number };
+
 export interface LobbyState {
   type: "lobby";
   playerCount: number;
@@ -53,4 +55,5 @@ export interface LobbyState {
   players: LobbyPlayer[];
   phase: LobbyPhase;
   serverTime: number;
+  joinedSeat?: number;
 }

@@ -5,7 +5,8 @@
       "ES2022"
     ],
     "types": [
-      "./worker-configuration.d.ts"
+      "./worker-configuration.d.ts",
+      "@cloudflare/vitest-plugin/types"
     ]
   },
   "include": [

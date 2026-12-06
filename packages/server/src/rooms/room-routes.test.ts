@@ -1,4 +1,5 @@
-import { exports } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
 import { ROOMS_PATH, SESSION_REPLACED, type CreateRoomResponse, type LobbyCommand, type LobbyState } from "@mordokan/shared";
 
@@ -25,7 +26,7 @@ async function createRoom() {
   if (!inviteToken) throw new Error("Missing invite token");
   expect(inviteToken).toMatch(/^[a-f0-9]{64}$/);
   expect(response.headers.get("Set-Cookie")).toContain(`Path=${ROOMS_PATH}/${roomId}; HttpOnly`);
-  return { path: `${ROOMS_PATH}/${roomId}`, inviteToken, hostCookie: sessionCookie(response) };
+  return { roomId, path: `${ROOMS_PATH}/${roomId}`, inviteToken, hostCookie: sessionCookie(response) };
 }
 
 function joinRoom(path: string, inviteToken: string, cookie?: string) {
@@ -167,3 +168,27 @@ it("broadcasts both seats and synchronizes countdown, cancellation and rematch",
   const replacement = await connect(path, sessionCookie(await joinRoom(path, inviteToken)));
   await replacement.waitFor((state) => state.seat === 2 && state.phase.kind === "waiting");
 }, 15000);
+
+it("publishes the lobby reset if a session check expires a reserved seat before the alarm", async () => {
+  const { roomId, path, inviteToken, hostCookie } = await createRoom();
+  const host = await connect(path, hostCookie);
+  const guestCookie = sessionCookie(await joinRoom(path, inviteToken));
+  const guest = await connect(path, guestCookie);
+  await host.waitFor((state) => state.playerCount === 2);
+  host.send({ type: "select-character", characterId: "fighter-a" });
+  await host.waitFor((state) => state.players.some(({ seat, characterId }) => seat === 1 && characterId === "fighter-a"));
+  host.send({ type: "set-ready", ready: true });
+  await host.waitFor((state) => state.players.some(({ seat, ready }) => seat === 1 && ready));
+  guest.socket.close(1000);
+  await host.waitFor((state) => state.playerCount === 1);
+
+  const room = env.ROOMS.get(env.ROOMS.idFromString(roomId));
+  await runInDurableObject(room, (_instance, { storage }) => {
+    storage.sql.exec("UPDATE room SET started_at = ?", Date.now());
+    storage.sql.exec("UPDATE seats SET reserved_until = ? WHERE seat = 2", Date.now() - 1);
+  });
+  const session = await request(path + "/session", { headers: { Cookie: guestCookie } });
+  expect(session.status).toBe(401);
+  await host.waitFor((state) => state.phase.kind === "waiting" && state.playerCount === 1 &&
+    state.players.every(({ ready }) => !ready));
+});

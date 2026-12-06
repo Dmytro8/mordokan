@@ -149,7 +149,7 @@ export class FightRoom extends DurableObject<Env> {
   async leaveRoom(token: string): Promise<void> {
     const hash = await tokenHash(token);
     const now = Date.now();
-    const expiredSeat = this.clearExpired(now);
+    this.clearExpired(now);
 
     const seat = this.activeSeat(hash);
     if (seat) {
@@ -165,8 +165,6 @@ export class FightRoom extends DurableObject<Env> {
       }
       this.broadcastLobby();
     }
-
-    if (!seat && expiredSeat) this.broadcastLobby();
 
     await this.scheduleCleanup();
   }
@@ -224,7 +222,7 @@ export class FightRoom extends DurableObject<Env> {
     }
 
     this.finishCountdown(Date.now());
-    this.broadcastLobby();
+    this.broadcastLobby(undefined, previousSockets.length === 0 ? seat.seat : undefined);
     await this.scheduleCleanup();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -238,18 +236,22 @@ export class FightRoom extends DurableObject<Env> {
     } catch {
       return;
     }
-    if (command?.type !== "select-character" && command?.type !== "set-ready" && command?.type !== "end-match") return;
-
     const sessionHash = socket.deserializeAttachment();
     if (typeof sessionHash !== "string" || socket.readyState !== WebSocket.READY_STATE_OPEN) return;
 
     const seat = this.activeSeat(sessionHash);
     if (!seat) return;
     const now = Date.now();
-    const finished = this.finishCountdown(now);
+    if (command?.type === "sync-clock") {
+      socket.send(JSON.stringify({ type: "clock", serverTime: now }));
+      return;
+    }
+    if (command?.type !== "select-character" && command?.type !== "set-ready" && command?.type !== "end-match") return;
+
+    const countdownChanged = this.finishCountdown(now);
     const phase = this.lobbyPhase();
-    if (phase.kind === "fighting") {
-      if (command.type === "end-match") {
+    if (command.type === "end-match") {
+      if (phase.kind === "fighting") {
         this.ctx.storage.transactionSync(() => {
           this.ctx.storage.sql.exec(
             "UPDATE room SET finished_at = ? WHERE id = 1 AND started_at IS NOT NULL AND finished_at IS NULL",
@@ -257,13 +259,13 @@ export class FightRoom extends DurableObject<Env> {
           );
           this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
         });
-        this.broadcastLobby();
       }
-      if (finished && command.type !== "end-match") this.broadcastLobby();
+      if (phase.kind === "fighting" || countdownChanged) this.broadcastLobby();
       return;
     }
 
-    if (command.type === "end-match") return;
+    if (countdownChanged) this.broadcastLobby();
+    if (phase.kind === "fighting") return;
 
     const sql = this.ctx.storage.sql;
     if (command.type === "select-character") {
@@ -283,8 +285,7 @@ export class FightRoom extends DurableObject<Env> {
         if (!command.ready) {
           this.cancelStart();
         } else {
-          const players = this.connectedPlayers();
-          if (players.length === MAX_PLAYERS && players.every(({ seat }) => seat.ready && seat.character_id)) {
+          if (this.bothPlayersReady()) {
             sql.exec("UPDATE room SET countdown_ends_at = ? WHERE id = 1 AND countdown_ends_at IS NULL", now + COUNTDOWN_MS);
           }
         }
@@ -324,18 +325,24 @@ export class FightRoom extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
   }
 
+  private bothPlayersReady() {
+    const players = this.connectedPlayers();
+    return players.length === MAX_PLAYERS && players.every(({ seat }) => seat.ready && seat.character_id);
+  }
+
   private finishCountdown(now: number): boolean {
     const phase = this.lobbyPhase();
     if (phase.kind !== "countdown" || phase.startsAt > now) return false;
 
-    const players = this.connectedPlayers();
-    if (players.length !== MAX_PLAYERS || !players.every(({ seat }) => seat.ready && seat.character_id)) {
+    if (!this.bothPlayersReady()) {
       this.cancelStart();
     } else {
-      this.ctx.storage.sql.exec(
-        "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL WHERE id = 1",
-      );
-      this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL WHERE id = 1",
+        );
+        this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
+      });
     }
     return true;
   }
@@ -367,8 +374,8 @@ export class FightRoom extends DurableObject<Env> {
   override async alarm() {
     const now = Date.now();
     const disconnected = this.reserveDisconnectedSeats(now);
-    const expiredSeat = this.clearExpired(now);
-    if (this.finishCountdown(now) || disconnected || expiredSeat) this.broadcastLobby();
+    this.clearExpired(now);
+    if (this.finishCountdown(now) || disconnected) this.broadcastLobby();
     await this.scheduleCleanup();
   }
 
@@ -387,9 +394,8 @@ export class FightRoom extends DurableObject<Env> {
     return disconnected.length > 0;
   }
 
-  private clearExpired(now: number): boolean {
-    let expiredSeat = false;
-    this.ctx.storage.transactionSync(() => {
+  private clearExpired(now: number) {
+    const expiredSeat = this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const latest = sql.exec<{ deadline: number | null }>(
         "SELECT MAX(reserved_until) AS deadline FROM seats WHERE reserved_until <= ?",
@@ -399,11 +405,11 @@ export class FightRoom extends DurableObject<Env> {
         sql.exec("DELETE FROM seats WHERE reserved_until <= ?", now);
         this.resetMatchState();
         this.expireIfEmpty(latest);
-        expiredSeat = true;
       }
       sql.exec("DELETE FROM room WHERE expires_at <= ?", now);
+      return latest !== null;
     });
-    return expiredSeat;
+    if (expiredSeat) this.broadcastLobby();
   }
 
   private expireIfEmpty(emptySince: number) {
@@ -456,7 +462,7 @@ export class FightRoom extends DurableObject<Env> {
     });
   }
 
-  private broadcastLobby(exclude?: WebSocket) {
+  private broadcastLobby(exclude?: WebSocket, joinedSeat?: number) {
     const connected = this.connectedPlayers(exclude);
     const players = connected.map(({ seat }) => ({
       seat: seat.seat,
@@ -467,7 +473,7 @@ export class FightRoom extends DurableObject<Env> {
     const serverTime = Date.now();
 
     for (const { socket, seat } of connected) {
-      const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players, phase, serverTime };
+      const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players, phase, serverTime, joinedSeat };
       socket.send(JSON.stringify(state));
     }
   }

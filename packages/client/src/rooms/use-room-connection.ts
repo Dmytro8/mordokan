@@ -1,9 +1,9 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type LobbyCommand, type LobbyState } from "@mordokan/shared";
+import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type LobbyCommand, type LobbyState, type ServerMessage } from "@mordokan/shared";
 import { useEffect, useRef, useState } from "react";
 
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
-  | ({ kind: "connected"; receivedAt: number } & LobbyState);
+  | ({ kind: "connected"; clockOffset?: number; opponentArrival?: number } & LobbyState);
 
 const RETRY_DELAY_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
@@ -89,14 +89,34 @@ export function useRoomConnection(roomId: string | null) {
         socket = current;
         handshakeTimer = window.setTimeout(() => current.close(), CONNECT_TIMEOUT_MS);
 
+        let clockSentAt: number | undefined;
+        let clockOffset: number | undefined;
+        let opponentArrival: number | undefined;
         current.onmessage = (event: MessageEvent<string>) => {
-          const message: LobbyState = JSON.parse(event.data);
-          if (controller.signal.aborted || message.type !== "lobby") return;
+          if (controller.signal.aborted || socket !== current) return;
+          const message: ServerMessage = JSON.parse(event.data);
+          if (message.type === "clock") {
+            if (clockSentAt === undefined) return;
+            // Use the earliest possible local deadline given the round trip.
+            clockOffset = clockSentAt - message.serverTime;
+            const offset = clockOffset;
+            setConnection((state) => state.kind === "connected" ? { ...state, clockOffset: offset } : state);
+            return;
+          }
+          if (message.type !== "lobby") return;
+          if (clockSentAt === undefined) {
+            clockSentAt = performance.now();
+            current.send(JSON.stringify({ type: "sync-clock" }));
+          }
+          if (!message.players.some(({ seat }) => seat === opponentArrival)) opponentArrival = undefined;
+          if (message.joinedSeat !== undefined && message.joinedSeat !== message.seat) {
+            opponentArrival = message.joinedSeat;
+          }
           window.clearTimeout(handshakeTimer);
           wasConnected = true;
           retryUntil = undefined;
           activeSocket.current = current;
-          setConnection({ ...message, kind: "connected", receivedAt: performance.now() });
+          setConnection({ ...message, kind: "connected", clockOffset, opponentArrival });
         };
 
         current.onclose = (event) => {
