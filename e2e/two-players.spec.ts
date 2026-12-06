@@ -131,6 +131,64 @@ function watchArena(page: Page) {
   return () => latest;
 }
 
+lobbyTest("cios pokazuje się obu graczom, a rewanż przywraca pełne zdrowie po nokaucie", async ({
+  players: { host, guest },
+}) => {
+  const hostState = watchArena(host);
+  const guestState = watchArena(guest);
+  await Promise.all([host.reload(), guest.reload()]);
+  await host.getByRole("button", { name: "Postać A" }).click();
+  await guest.getByRole("button", { name: "Postać B" }).click();
+  await host.getByRole("button", { name: "Gotowy", exact: true }).click();
+  await guest.getByRole("button", { name: "Gotowy", exact: true }).click();
+
+  async function expectGuestHealth(value: number) {
+    await Promise.all([host, guest].map((page) =>
+      expect(page.getByRole("progressbar", { name: "Zdrowie gracza 2" })).toHaveAttribute("value", String(value)),
+    ));
+  }
+
+  await expectGuestHealth(100);
+  const arena = host.getByRole("group", { name: "Sterowanie areną" });
+  await arena.click();
+  await host.keyboard.press("j");
+  await expect.poll(() => guestState()?.fighters[0].attackPhase, { intervals: [25] }).toBe("windup");
+  await expect.poll(() => guestState()?.fighters[0].attackPhase).toBe("ready");
+  await expectGuestHealth(100);
+
+  await host.keyboard.down("ArrowRight");
+  await expect.poll(() => {
+    const snapshot = guestState();
+    return snapshot ? snapshot.positions[1] - snapshot.positions[0] : Infinity;
+  }).toBeLessThanOrEqual(60);
+  await host.keyboard.up("ArrowRight");
+
+  await host.keyboard.down("j");
+  await expectGuestHealth(80);
+  expect(hostState()?.fighters[1].lastHitTick).toBe(guestState()?.fighters[1].lastHitTick);
+  await expect.poll(() => guestState()?.fighters[0].attackPhase).toBe("ready");
+  const tickBeforeRepeat = guestState()!.tick;
+  await host.keyboard.down("j");
+  await expect.poll(() => guestState()!.tick).toBeGreaterThan(tickBeforeRepeat + 6);
+  await expectGuestHealth(80);
+  await host.keyboard.up("j");
+
+  for (const health of [60, 40, 20, 0]) {
+    await host.keyboard.press("j");
+    await expectGuestHealth(health);
+    if (health > 0) await expect.poll(() => guestState()?.fighters[0].attackPhase).toBe("ready");
+  }
+
+  const final = guestState();
+  expect(final?.fighters[1].lastHitTick).toBe(final?.tick);
+  await host.getByRole("button", { name: "Zakończ testową walkę" }).click();
+  await host.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
+  await expect.poll(() => guestState()?.matchId).not.toBe(final?.matchId);
+  await expectGuestHealth(100);
+  expect(guestState()?.fighters.map(({ attackPhase }) => attackPhase)).toEqual(["ready", "ready"]);
+});
+
 async function renderedPositions(canvas: Locator) {
   const screenshot = await canvas.screenshot({ scale: "css" });
   return canvas.page().evaluate(async ({ png, width }) => {
