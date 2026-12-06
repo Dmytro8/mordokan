@@ -224,7 +224,7 @@ export class FightRoom extends DurableObject<Env> {
     if (this.arena && previousSockets.length === 0) {
       this.ctx.storage.transactionSync(() => this.interruptFight());
     } else {
-      this.arena?.clearMovement(seat.seat === HOST_SEAT ? 1 : 2);
+      this.arena?.clearInput(seat.seat === HOST_SEAT ? 1 : 2);
     }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [tag]);
@@ -258,10 +258,12 @@ export class FightRoom extends DurableObject<Env> {
     const sessionHash = socket.deserializeAttachment();
     if (typeof sessionHash !== "string" || socket.readyState !== WebSocket.READY_STATE_OPEN) return;
 
-    if (command?.type === "move") {
+    if (command?.type === "move" || command?.type === "attack") {
       const [tag] = this.ctx.getTags(socket);
-      if (tag === "seat:1") this.arena?.applyMovement(1, command);
-      if (tag === "seat:2") this.arena?.applyMovement(2, command);
+      if (tag !== "seat:1" && tag !== "seat:2") return;
+      const seat = tag === "seat:1" ? 1 : 2;
+      if (command.type === "move") this.arena?.applyMovement(seat, command);
+      else this.arena?.applyAttack(seat, command);
       return;
     }
 
@@ -364,9 +366,13 @@ export class FightRoom extends DurableObject<Env> {
     else this.cancelStart();
   }
 
-  private stopArena() {
+  private stopArenaTimer() {
     if (this.arenaTimer !== undefined) clearInterval(this.arenaTimer);
     this.arenaTimer = undefined;
+  }
+
+  private stopArena() {
+    this.stopArenaTimer();
     this.arena = undefined;
   }
 
@@ -374,9 +380,13 @@ export class FightRoom extends DurableObject<Env> {
     const arena = new ArenaSimulation(crypto.randomUUID());
     this.arena = arena;
     this.arenaTimer = setInterval(() => {
-      if (arena.step() % ARENA_SNAPSHOT_STEPS !== 0) return;
-      const snapshot = JSON.stringify(arena.snapshot());
-      for (const socket of this.openSockets()) socket.send(snapshot);
+      const tick = arena.step();
+      const snapshot = arena.snapshot();
+      if (arena.knockedOut) this.stopArenaTimer();
+      if (!arena.knockedOut && tick % ARENA_SNAPSHOT_STEPS !== 0 &&
+          !snapshot.fighters.some(({ attackPhase }) => attackPhase === "active")) return;
+      const message = JSON.stringify(snapshot);
+      for (const socket of this.openSockets()) socket.send(message);
     }, ARENA_STEP_MS);
   }
 

@@ -12,7 +12,8 @@ vi.mock("./room-api", () => ({
 
 const controls = {
   arenaSnapshot: { current: null },
-  sendMovement: vi.fn(),
+  arenaHealth: undefined,
+  sendArenaInput: vi.fn(),
   reconnect: vi.fn(),
   selectCharacter: vi.fn(),
   setReady: vi.fn(),

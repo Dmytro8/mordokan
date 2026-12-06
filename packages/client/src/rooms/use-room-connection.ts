@@ -13,6 +13,7 @@ export function useRoomConnection(roomId: string | null) {
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const activeSocket = useRef<WebSocket | null>(null);
   const arenaSnapshot = useRef<ArenaSnapshot | null>(null);
+  const [arenaHealth, setArenaHealth] = useState<{ matchId: string; values: readonly [number, number] }>();
 
   const sendCommand = useCallback((message: ClientMessage) => {
     const socket = activeSocket.current;
@@ -99,7 +100,12 @@ export function useRoomConnection(roomId: string | null) {
           const message: ServerMessage = JSON.parse(event.data);
           if (message.type === "arena") {
             if (message.matchId === matchId && message.tick > (arenaSnapshot.current?.tick ?? -1)) {
+              const previous = arenaSnapshot.current;
               arenaSnapshot.current = message;
+              const [left, right] = message.fighters;
+              if (left.health !== previous?.fighters[0].health || right.health !== previous?.fighters[1].health) {
+                setArenaHealth({ matchId: message.matchId, values: [left.health, right.health] });
+              }
             }
             return;
           }
@@ -170,7 +176,8 @@ export function useRoomConnection(roomId: string | null) {
   return {
     connection: roomId ? connection : { kind: "idle" } as const,
     arenaSnapshot,
-    sendMovement: sendCommand,
+    arenaHealth,
+    sendArenaInput: sendCommand,
     reconnect,
     selectCharacter,
     setReady,

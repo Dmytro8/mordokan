@@ -1,13 +1,17 @@
-import { MAX_HEALTH, type AttackPhase, type Facing, type FighterSnapshot } from "@mordokan/shared";
+import {
+  MAX_HEALTH,
+  type ArenaSeat,
+  type AttackPhase,
+  type Facing,
+  type FighterSnapshot,
+  type MovementDirection,
+} from "@mordokan/shared";
 
 const DAMAGE = 20;
 const PUNCH_RANGE = 80;
 const WINDUP_TICKS = 5;
 const ACTIVE_TICKS = 1;
 const RECOVERY_TICKS = 8;
-
-type Seat = 1 | 2;
-type Direction = -1 | 0 | 1;
 
 type Fighter = {
   facing: Facing;
@@ -56,7 +60,7 @@ export class ArenaCombat {
     return this.fighters.some((fighter) => fighter.health === 0);
   }
 
-  startAttack(seat: Seat, tick: number, direction: Direction = 0) {
+  startAttack(seat: ArenaSeat, tick: number, direction: MovementDirection = 0) {
     if (this.knockedOut) return;
     const fighter = this.fighters[seat - 1];
     if (fighter.attackStartsAt === tick + 1 || attackPhase(fighter, tick) !== "ready") return;
@@ -64,7 +68,7 @@ export class ArenaCombat {
     fighter.attackStartsAt = tick + 1;
   }
 
-  movementDirection(seat: Seat, direction: Direction, tick: number): Direction {
+  movementDirection(seat: ArenaSeat, direction: MovementDirection, tick: number): MovementDirection {
     const fighter = this.fighters[seat - 1];
     if (this.knockedOut || attackPhase(fighter, tick) !== "ready") return 0;
     if (direction !== 0) fighter.facing = direction;

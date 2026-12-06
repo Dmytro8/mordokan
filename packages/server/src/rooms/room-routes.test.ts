@@ -159,6 +159,7 @@ it("broadcasts both seats and synchronizes countdown, cancellation and rematch",
   await host.waitFor((state) => state.phase.kind === "finished" && state.players.every(({ ready }) => !ready));
   const finishedFrameCount = host.arenaFrameCount;
   host.send({ type: "move", matchId, direction: 1, sequence: 1 });
+  host.send({ type: "attack", matchId, sequence: 2 });
   host.send({ type: "set-ready", ready: true });
   await host.waitFor((state) => state.phase.kind === "finished" && state.players.some(({ seat, ready }) => seat === 1 && ready));
   expect(host.arenaFrameCount).toBe(finishedFrameCount);
