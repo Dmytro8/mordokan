@@ -124,8 +124,10 @@ export function useRoomConnection(roomId: string | null) {
             return;
           }
           if (message.type !== "lobby") return;
-          const nextMatchId = message.phase.kind === "fighting" ? message.phase.matchId : undefined;
-          if (matchId !== nextMatchId) arenaSnapshot.current = null;
+          const { phase } = message;
+          const nextMatchId = phase.kind === "fighting" ? phase.matchId : undefined;
+          const resultMatchId = "result" in phase ? phase.result?.matchId : undefined;
+          if (arenaSnapshot.current?.matchId !== (nextMatchId ?? resultMatchId)) arenaSnapshot.current = null;
           matchId = nextMatchId;
           if (clockSentAt === undefined) {
             clockSentAt = performance.now();

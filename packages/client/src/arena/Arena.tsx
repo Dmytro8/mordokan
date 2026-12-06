@@ -18,13 +18,14 @@ import { ArenaHealth } from "./ArenaHealth";
 export type ArenaProps = {
   seat?: number;
   matchId?: string;
+  resultMatchId?: string;
   snapshot: RefObject<ArenaSnapshot | null>;
   health?: readonly [number, number];
   remainingSeconds?: number;
   sendArenaInput(command: ArenaCommand): void;
 };
 
-type ArenaView = Pick<ArenaProps, "seat" | "matchId"> & { snapshot: ArenaSnapshot | null };
+type ArenaView = Pick<ArenaProps, "seat" | "matchId" | "resultMatchId"> & { snapshot: ArenaSnapshot | null };
 type Arrow = "ArrowLeft" | "ArrowRight";
 const SNAPSHOT_INTERVAL_MS = ARENA_STEP_MS * ARENA_SNAPSHOT_STEPS;
 const ARENA_HEIGHT = 520;
@@ -63,7 +64,8 @@ class ArenaScene extends Phaser.Scene {
   }
 
   update(time: number) {
-    const { matchId, seat, snapshot } = this.readView();
+    const { matchId: activeMatchId, resultMatchId, seat, snapshot } = this.readView();
+    const matchId = activeMatchId ?? resultMatchId;
     if (seat !== this.seat) {
       this.seat = seat;
       this.fighters.forEach((fighter, index) => {
@@ -85,7 +87,10 @@ class ArenaScene extends Phaser.Scene {
       this.receivedAt = time;
       this.tick = snapshot.tick;
       snapshot.fighters.forEach(({ lastHitTick }, index) => {
-        if (this.combat && lastHitTick !== null && lastHitTick !== this.combat[index].lastHitTick) {
+        const newHit = this.combat
+          ? lastHitTick !== this.combat[index].lastHitTick
+          : resultMatchId !== undefined && lastHitTick === snapshot.tick;
+        if (lastHitTick !== null && newHit) {
           this.hitUntil[index] = time + HIT_FLASH_MS;
         }
       });
@@ -101,7 +106,7 @@ class ArenaScene extends Phaser.Scene {
     this.fighters.forEach((fighter, index) => {
       const state = this.combat?.[index];
       const facing = state?.facing ?? (index === 0 ? 1 : -1);
-      const phase = knockedOut ? "ready" : state?.attackPhase ?? "ready";
+      const phase = activeMatchId && !knockedOut ? state?.attackPhase ?? "ready" : "ready";
       const isFlashing = time < this.hitUntil[index];
       const color = isFlashing ? 0xfff0cc : state?.health === 0 ? 0x687180 : FIGHTER_COLORS[index];
       const length = FIST_LENGTH_BY_PHASE[phase];
@@ -111,7 +116,7 @@ class ArenaScene extends Phaser.Scene {
         .setPosition(fighter.x + facing * (FIGHTER_WIDTH / 2 + length / 2 - 2), 310)
         .setDisplaySize(length, 13)
         .setFillStyle(phase === "active" ? 0xffbc69 : color)
-        .setVisible(matchId !== undefined);
+        .setVisible(activeMatchId !== undefined);
     });
   }
 }
@@ -122,17 +127,17 @@ function movementDirection(keys: ReadonlySet<Arrow>): MovementDirection {
 }
 
 export function Arena({
-  seat, matchId, snapshot, health = [MAX_HEALTH, MAX_HEALTH],
+  seat, matchId, resultMatchId, snapshot, health = [MAX_HEALTH, MAX_HEALTH],
   remainingSeconds = MATCH_DURATION_SECONDS, sendArenaInput,
 }: ArenaProps) {
   const parent = useRef<HTMLDivElement>(null);
   const keys = useRef(new Set<Arrow>());
   const sequence = useRef(0);
-  const view = useRef({ seat, matchId });
+  const view = useRef({ seat, matchId, resultMatchId });
 
   useLayoutEffect(() => {
-    view.current = { seat, matchId };
-  }, [seat, matchId]);
+    view.current = { seat, matchId, resultMatchId };
+  }, [seat, matchId, resultMatchId]);
 
   const sendDirection = useCallback((direction: MovementDirection) => {
     if (matchId) sendArenaInput({ type: "move", matchId, sequence: ++sequence.current, direction });

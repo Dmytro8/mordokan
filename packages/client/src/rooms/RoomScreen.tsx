@@ -23,8 +23,9 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
   const autoJoinStarted = useRef<string | null>(null);
   const { connection, arenaSnapshot, arenaHud, sendArenaInput, reconnect, selectCharacter, setReady } =
     useRoomConnection(attempt?.roomId ?? null);
-  const matchId = connection.kind === "connected" && connection.phase.kind === "fighting"
-    ? connection.phase.matchId : undefined;
+  const phase = connection.kind === "connected" ? connection.phase : undefined;
+  const matchId = phase?.kind === "fighting" ? phase.matchId : undefined;
+  const resultMatchId = phase && "result" in phase ? phase.result?.matchId : undefined;
   const hud = arenaHud?.matchId === matchId ? arenaHud : undefined;
   const inviteUrl = attempt?.inviteUrl ?? "";
   const inviteToken = inviteUrl
@@ -113,6 +114,7 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
       {children({
         seat: connection.kind === "connected" ? connection.seat : undefined,
         matchId,
+        resultMatchId,
         snapshot: arenaSnapshot,
         health: hud?.health,
         remainingSeconds: hud?.remainingSeconds,

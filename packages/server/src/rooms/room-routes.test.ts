@@ -1,7 +1,7 @@
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
-import { ROOMS_PATH, SESSION_REPLACED, type ArenaSnapshot, type ClientMessage, type CreateRoomResponse, type LobbyState, type ServerMessage } from "@mordokan/shared";
+import { ROOMS_PATH, SESSION_REPLACED, START_POSITIONS, type ArenaSnapshot, type ClientMessage, type CreateRoomResponse, type LobbyState, type ServerMessage } from "@mordokan/shared";
 
 const origin = "https://mordokan.test";
 const sockets = new Set<WebSocket>();
@@ -212,12 +212,15 @@ it("shares and restores the knockout result until the rematch starts or a seat i
   await replacement.waitFor((state) => state.seat === 2 && state.phase.kind === "waiting");
 }, 20000);
 
-it("allows a rematch from a legacy finished room without a recorded result", async () => {
+it("migrates a finished room without the result column and starts a rematch", async () => {
   const { roomId, path, inviteToken, hostCookie } = await createRoom();
   const room = env.ROOMS.get(env.ROOMS.idFromString(roomId));
   await runInDurableObject(room, (_instance, { storage }) => {
     storage.sql.exec("UPDATE room SET started_at = ?, finished_at = ?", Date.now() - 1000, Date.now());
+    storage.sql.exec("ALTER TABLE room DROP COLUMN match_result");
   });
+  await evictDurableObject(room);
+
   const host = await connect(path, hostCookie);
   const guest = await connect(path, sessionCookie(await joinRoom(path, inviteToken)));
   expect((await host.waitFor((state) => state.playerCount === 2)).phase).toEqual({ kind: "finished" });
@@ -228,7 +231,15 @@ it("allows a rematch from a legacy finished room without a recorded result", asy
   guest.send({ type: "set-ready", ready: true });
   expect((await guest.waitFor((state) => state.phase.kind === "countdown")).phase)
     .toMatchObject({ kind: "countdown", rematch: true });
-});
+  const [hostFight, guestFight] = await Promise.all(
+    [host, guest].map((player) => player.waitFor((state) => state.phase.kind === "fighting", 5000)),
+  );
+  expect(hostFight.phase).toEqual(guestFight.phase);
+  for (const player of [host, guest]) {
+    await expect.poll(() => player.arena?.positions).toEqual(START_POSITIONS);
+    expect(player.arena?.fighters.map(({ health }) => health)).toEqual([100, 100]);
+  }
+}, 10000);
 
 it("publishes the lobby reset if a session check expires a reserved seat before the alarm", async () => {
   const { roomId, path, inviteToken, hostCookie } = await createRoom();

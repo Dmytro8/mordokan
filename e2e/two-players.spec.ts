@@ -170,22 +170,50 @@ lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", a
   }
 
   const final = guestState();
-  expect(final?.fighters[1].lastHitTick).toBe(final?.tick);
+  if (!final) throw new Error("Missing final arena state");
+  expect(final.fighters[1].lastHitTick).toBe(final.tick);
   const result = (page: Page) => page.getByRole("region", { name: "Wynik pojedynku" });
   await expect(result(host).getByRole("heading", { name: "Wygrana" })).toBeVisible();
   await expect(result(guest).getByRole("heading", { name: "Przegrana" })).toBeVisible();
   await Promise.all([host, guest].map((page) => expect(result(page).getByText("Nokaut", { exact: true })).toBeVisible()));
   await expect(timer(host)).toBeHidden();
+  await Promise.all([host, guest].map(async (page) => {
+    const canvas = page.getByRole("group", { name: "Sterowanie areną" }).locator("canvas");
+    const knockoutColors = [[0xf1, 0x68, 0x61], [0x68, 0x71, 0x80]];
+    await expect.poll(async () => {
+      const positions = await renderedPositions(canvas, knockoutColors);
+      return positions.map((x, index) => x !== null && Math.abs(x - final.positions[index]) < 3);
+    }).toEqual([true, true]);
+  }));
 
+  let guestClockSynchronized = false;
+  await guest.routeWebSocket(/\/api\/rooms\//, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((data) => {
+      if (JSON.parse(String(data)).type === "sync-clock") {
+        setTimeout(() => server.send(data), 1500);
+      } else {
+        server.send(data);
+      }
+    });
+    server.onMessage((data) => {
+      if (JSON.parse(String(data)).type === "clock") guestClockSynchronized = true;
+      socket.send(data);
+    });
+  });
   await guest.reload();
   await expect(result(guest).getByRole("heading", { name: "Przegrana" })).toBeVisible();
+  await expect.poll(() => guestClockSynchronized).toBe(true);
   await expectGuestHealth(0);
   await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
   await expect(host.getByText("Drugi gracz chce rewanżu.")).toBeVisible();
   await expect(host.getByText(/^Rewanż za /)).toBeHidden();
   await host.getByRole("button", { name: "Poproś o rewanż" }).click();
   await Promise.all([host, guest].map((page) => expect(page.getByText(/^Rewanż za /)).toBeVisible()));
-  await guest.getByRole("button", { name: "Anuluj rewanż" }).click();
+  await expect(guest.getByText("Rozpoczynanie pojedynku…")).toBeVisible();
+  const cancelRematch = guest.getByRole("button", { name: "Anuluj rewanż" });
+  expect(await cancelRematch.isEnabled()).toBe(true);
+  await cancelRematch.click();
   await expect(host.getByText("Drugi gracz nie poprosił jeszcze o rewanż.")).toBeVisible();
   await Promise.all([host, guest].map((page) => expect(result(page)).toBeVisible()));
   await Promise.all([host, guest].map((page) => expect(page.getByText(/^Rewanż za /)).toBeHidden()));
@@ -193,7 +221,7 @@ lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", a
   await guest.getByRole("button", { name: "Poproś o rewanż" }).click();
   await Promise.all([host, guest].map((page) => expect(timer(page)).toHaveText("60 s")));
   await Promise.all([host, guest].map((page) => expect(result(page)).toBeHidden()));
-  await expect.poll(() => guestState()?.matchId).not.toBe(final?.matchId);
+  await expect.poll(() => guestState()?.matchId).not.toBe(final.matchId);
   await expectGuestHealth(100);
   for (const snapshot of [hostState(), guestState()]) {
     expect(snapshot?.positions).toEqual(START_POSITIONS);
@@ -203,9 +231,9 @@ lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", a
   }
 });
 
-async function renderedPositions(canvas: Locator) {
+async function renderedPositions(canvas: Locator, colors = [[0xf1, 0x68, 0x61], [0x69, 0xc6, 0xd6]]) {
   const screenshot = await canvas.screenshot({ scale: "css" });
-  return canvas.page().evaluate(async ({ png, width }) => {
+  return canvas.page().evaluate(async ({ png, width, colors }) => {
     const image = new Image();
     image.src = `data:image/png;base64,${png}`;
     await image.decode();
@@ -220,7 +248,7 @@ async function renderedPositions(canvas: Locator) {
     // Sample a horizontal row through the colored interiors of both fighters.
     const fighterRow = Math.round(imageCanvas.height * 318 / 520);
     const pixels = context.getImageData(0, fighterRow, imageCanvas.width, 1).data;
-    return [[0xf1, 0x68, 0x61], [0x69, 0xc6, 0xd6]].map(([red, green, blue]) => {
+    return colors.map(([red, green, blue]) => {
       let total = 0;
       let count = 0;
       for (let x = 0; x < imageCanvas.width; x++) {
@@ -231,7 +259,7 @@ async function renderedPositions(canvas: Locator) {
       }
       return count ? total / count * width / imageCanvas.width : null;
     });
-  }, { png: screenshot.toString("base64"), width: ARENA_WIDTH });
+  }, { png: screenshot.toString("base64"), width: ARENA_WIDTH, colors });
 }
 
 lobbyTest("ruch obu graczy jest wspólny, a przejęcie i rozłączenie zachowują reguły pokoju", async ({
