@@ -1,9 +1,9 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type LobbyState } from "@mordokan/shared";
-import { useEffect, useState } from "react";
+import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type LobbyCommand, type LobbyState } from "@mordokan/shared";
+import { useEffect, useRef, useState } from "react";
 
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
-  | { kind: "connected"; playerCount: number; seat: number };
+  | ({ kind: "connected"; receivedAt: number } & LobbyState);
 
 const RETRY_DELAY_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
@@ -11,6 +11,26 @@ const CONNECT_TIMEOUT_MS = 5000;
 export function useRoomConnection(roomId: string | null) {
   const [connection, setConnection] = useState<Connection>({ kind: roomId ? "checking" : "idle" });
   const [connectionAttempt, setConnectionAttempt] = useState(0);
+  const activeSocket = useRef<WebSocket | null>(null);
+
+  function sendCommand(message: LobbyCommand) {
+    const socket = activeSocket.current;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+
+    socket.send(JSON.stringify(message));
+  }
+
+  function selectCharacter(characterId: CharacterId) {
+    sendCommand({ type: "select-character", characterId });
+  }
+
+  function setReady(ready: boolean) {
+    sendCommand({ type: "set-ready", ready });
+  }
+
+  function endMatch() {
+    sendCommand({ type: "end-match" });
+  }
 
   function reconnect() {
     setConnection({ kind: "checking" });
@@ -75,10 +95,12 @@ export function useRoomConnection(roomId: string | null) {
           window.clearTimeout(handshakeTimer);
           wasConnected = true;
           retryUntil = undefined;
-          setConnection({ kind: "connected", playerCount: message.playerCount, seat: message.seat });
+          activeSocket.current = current;
+          setConnection({ ...message, kind: "connected", receivedAt: performance.now() });
         };
 
         current.onclose = (event) => {
+          if (activeSocket.current === current) activeSocket.current = null;
           window.clearTimeout(handshakeTimer);
           if (controller.signal.aborted) return;
           if (event.code === SESSION_REPLACED) {
@@ -103,9 +125,10 @@ export function useRoomConnection(roomId: string | null) {
       controller.abort();
       window.clearTimeout(retryTimer);
       window.clearTimeout(handshakeTimer);
+      if (activeSocket.current === socket) activeSocket.current = null;
       socket?.close();
     };
   }, [roomId, connectionAttempt]);
 
-  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect };
+  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect, selectCharacter, setReady, endMatch };
 }

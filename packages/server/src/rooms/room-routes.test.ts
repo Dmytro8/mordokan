@@ -1,0 +1,169 @@
+import { exports } from "cloudflare:workers";
+import { afterEach, expect, it } from "vitest";
+import { ROOMS_PATH, SESSION_REPLACED, type CreateRoomResponse, type LobbyCommand, type LobbyState } from "@mordokan/shared";
+
+const origin = "https://mordokan.test";
+const sockets = new Set<WebSocket>();
+
+function request(path: string, init?: RequestInit): Promise<Response> {
+  return exports.default.fetch(new Request(new URL(path, origin), init));
+}
+
+function sessionCookie(response: Response) {
+  const cookie = response.headers.get("Set-Cookie");
+  if (!cookie) throw new Error("Missing session cookie");
+  return cookie.split(";")[0];
+}
+
+async function createRoom() {
+  const response = await request(ROOMS_PATH, { method: "POST" });
+  expect(response.status).toBe(201);
+  const { roomId, invitePath } = await response.json<CreateRoomResponse>();
+  const invite = new URL(invitePath, origin);
+  expect(invite.searchParams.get("room")).toBe(roomId);
+  const inviteToken = new URLSearchParams(invite.hash.slice(1)).get("invite");
+  if (!inviteToken) throw new Error("Missing invite token");
+  expect(inviteToken).toMatch(/^[a-f0-9]{64}$/);
+  expect(response.headers.get("Set-Cookie")).toContain(`Path=${ROOMS_PATH}/${roomId}; HttpOnly`);
+  return { path: `${ROOMS_PATH}/${roomId}`, inviteToken, hostCookie: sessionCookie(response) };
+}
+
+function joinRoom(path: string, inviteToken: string, cookie?: string) {
+  const headers = new Headers({ "Content-Type": "application/json" });
+  if (cookie) headers.set("Cookie", cookie);
+  return request(path + "/join", { method: "POST", headers, body: JSON.stringify({ inviteToken }) });
+}
+
+async function connect(path: string, cookie: string, connection = crypto.randomUUID(), mode = "takeover") {
+  const params = new URLSearchParams({ connection, mode });
+  const reply = await request(`${path}?${params}`, { headers: { Cookie: cookie, Upgrade: "websocket" } });
+  expect(reply.status).toBe(101);
+  const socket = reply.webSocket;
+  if (!socket) throw new Error("Missing WebSocket");
+  sockets.add(socket);
+
+  let latest: LobbyState | undefined;
+  socket.addEventListener("message", (event) => {
+    latest = JSON.parse(String(event.data));
+  });
+  socket.accept();
+
+  return {
+    socket,
+    connection,
+    send(command: LobbyCommand) {
+      socket.send(JSON.stringify(command));
+    },
+    async waitFor(predicate: (state: LobbyState) => boolean, timeout = 2000) {
+      await expect.poll(() => latest, { interval: 10, timeout }).toSatisfy(
+        (state: LobbyState | undefined) => state !== undefined && predicate(state),
+      );
+      if (!latest) throw new Error("Missing lobby state");
+      return latest;
+    },
+  };
+}
+
+afterEach(() => {
+  for (const socket of sockets) {
+    if (socket.readyState === WebSocket.READY_STATE_OPEN) socket.close(1000);
+  }
+  sockets.clear();
+});
+
+it("validates the invitation, preserves an existing session and rejects a third player", async () => {
+  const { path, inviteToken, hostCookie } = await createRoom();
+  expect((await request(path + "/session")).status).toBe(401);
+  expect((await request(path + "/session", { headers: { Cookie: hostCookie } })).status).toBe(204);
+  expect((await joinRoom(path, "z".repeat(64))).status).toBe(404);
+  const wrongToken = (inviteToken[0] === "a" ? "b" : "a") + inviteToken.slice(1);
+  expect((await joinRoom(path, wrongToken)).status).toBe(404);
+
+  const guest = await joinRoom(path, inviteToken);
+  expect(guest.status).toBe(204);
+  const guestCookie = sessionCookie(guest);
+  expect(guestCookie).not.toBe(hostCookie);
+
+  expect((await joinRoom(path, inviteToken)).status).toBe(409);
+  const renewed = await joinRoom(path, inviteToken, guestCookie);
+  expect(renewed.status).toBe(204);
+  expect(sessionCookie(renewed)).toBe(guestCookie);
+});
+
+it("resumes a disconnected session and prevents an old tab from taking it back", async () => {
+  const { path, inviteToken, hostCookie } = await createRoom();
+  const host = await connect(path, hostCookie);
+  const cookie = sessionCookie(await joinRoom(path, inviteToken));
+  const guest = await connect(path, cookie);
+  await host.waitFor((state) => state.playerCount === 2);
+  guest.send({ type: "select-character", characterId: "fighter-b" });
+  const guestHasCharacter = (state: LobbyState) =>
+    state.players.some(({ seat, characterId }) => seat === 2 && characterId === "fighter-b");
+  await guest.waitFor(guestHasCharacter);
+
+  guest.socket.close(1000);
+  await host.waitFor((state) => state.playerCount === 1);
+  const resumed = await connect(path, cookie, guest.connection, "resume");
+  await resumed.waitFor(guestHasCharacter);
+
+  const closed = new Promise<number>((resolve) => {
+    resumed.socket.addEventListener("close", (event) => resolve(event.code), { once: true });
+  });
+  const newTab = await connect(path, cookie);
+  await newTab.waitFor(guestHasCharacter);
+  expect(await closed).toBe(SESSION_REPLACED);
+
+  const oldTab = await connect(path, cookie, resumed.connection, "resume");
+  await expect.poll(() => oldTab.socket.readyState).toBe(WebSocket.READY_STATE_CLOSED);
+  expect(newTab.socket.readyState).toBe(WebSocket.READY_STATE_OPEN);
+});
+
+it("broadcasts both seats and synchronizes countdown, cancellation and rematch", async () => {
+  const { path, inviteToken, hostCookie } = await createRoom();
+  const host = await connect(path, hostCookie);
+  await host.waitFor((state) => state.seat === 1 && state.playerCount === 1);
+  const cookie = sessionCookie(await joinRoom(path, inviteToken));
+  const guest = await connect(path, cookie);
+  await host.waitFor((state) => state.seat === 1 && state.players.some(({ seat }) => seat === 2));
+  await guest.waitFor((state) => state.seat === 2 && state.playerCount === 2);
+
+  host.send({ type: "select-character", characterId: "fighter-a" });
+  guest.send({ type: "select-character", characterId: "fighter-b" });
+  await host.waitFor((state) => state.players.every((player) => player.characterId !== null));
+
+  host.send({ type: "set-ready", ready: true });
+  await guest.waitFor((state) => state.phase.kind === "waiting" && state.players.some(({ seat, ready }) => seat === 1 && ready));
+  guest.send({ type: "set-ready", ready: true });
+  const countdown = await host.waitFor((state) => state.phase.kind === "countdown");
+  const guestCountdown = await guest.waitFor((state) => state.phase.kind === "countdown");
+  expect(countdown.phase).toMatchObject({ kind: "countdown", rematch: false });
+  expect(guestCountdown.phase).toEqual(countdown.phase);
+
+  guest.send({ type: "set-ready", ready: false });
+  await host.waitFor((state) => state.phase.kind === "waiting" && state.players.some(({ seat, ready }) => seat === 2 && !ready));
+  guest.send({ type: "set-ready", ready: true });
+  await Promise.all([
+    host.waitFor((state) => state.phase.kind === "fighting", 5000),
+    guest.waitFor((state) => state.phase.kind === "fighting", 5000),
+  ]);
+
+  guest.send({ type: "end-match" });
+  await host.waitFor((state) => state.phase.kind === "finished" && state.players.every(({ ready }) => !ready));
+  host.send({ type: "set-ready", ready: true });
+  await guest.waitFor((state) => state.phase.kind === "finished" && state.players.some(({ seat, ready }) => seat === 1 && ready));
+  guest.send({ type: "set-ready", ready: true });
+  const rematch = await host.waitFor((state) => state.phase.kind === "countdown");
+  expect(rematch.phase).toMatchObject({ kind: "countdown", rematch: true });
+  expect((await guest.waitFor((state) => state.phase.kind === "countdown")).phase).toEqual(rematch.phase);
+  await Promise.all([
+    host.waitFor((state) => state.phase.kind === "fighting", 5000),
+    guest.waitFor((state) => state.phase.kind === "fighting", 5000),
+  ]);
+
+  const guestSession = await request(path + "/leave", { method: "POST", headers: { Cookie: cookie } });
+  expect(guestSession.status).toBe(204);
+  const reset = await host.waitFor((state) => state.phase.kind === "waiting" && state.playerCount === 1);
+  expect(reset.players).toEqual([{ seat: 1, characterId: "fighter-a", ready: false }]);
+  const replacement = await connect(path, sessionCookie(await joinRoom(path, inviteToken)));
+  await replacement.waitFor((state) => state.seat === 2 && state.phase.kind === "waiting");
+}, 15000);
