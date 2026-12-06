@@ -1,5 +1,6 @@
 import { MAX_PLAYERS } from "@mordokan/shared";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ArenaProps } from "../arena/Arena";
 import { CharacterSelection } from "./CharacterSelection";
 import { LobbyReady } from "./LobbyReady";
 import { InviteLink } from "./InviteLink";
@@ -11,7 +12,7 @@ type RoomAttempt = { roomId: string; inviteUrl: string };
 const initialUrl = new URL(location.href);
 const initialRoomId = initialUrl.searchParams.get("room");
 
-export function RoomScreen({ children }: { children: ReactNode }) {
+export function RoomScreen({ children }: { children: (props: ArenaProps) => ReactNode }) {
   const [attempt, setAttempt] = useState<RoomAttempt | null>(
     initialRoomId ? { roomId: initialRoomId, inviteUrl: initialUrl.href } : null,
   );
@@ -20,7 +21,8 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
   const autoJoinStarted = useRef<string | null>(null);
-  const { connection, reconnect, selectCharacter, setReady, endMatch } = useRoomConnection(attempt?.roomId ?? null);
+  const { connection, arenaSnapshot, sendMovement, reconnect, selectCharacter, setReady, endMatch } =
+    useRoomConnection(attempt?.roomId ?? null);
   const inviteUrl = attempt?.inviteUrl ?? "";
   const inviteToken = inviteUrl
     ? new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("invite")
@@ -105,7 +107,13 @@ export function RoomScreen({ children }: { children: ReactNode }) {
         {connection.kind === "connected" && <span role="status">Gracze: {connection.playerCount}/{MAX_PLAYERS}</span>}
       </header>
 
-      {children}
+      {children({
+        seat: connection.kind === "connected" ? connection.seat : undefined,
+        matchId: connection.kind === "connected" && connection.phase.kind === "fighting"
+          ? connection.phase.matchId : undefined,
+        snapshot: arenaSnapshot,
+        sendMovement,
+      })}
 
       <section aria-label="Pokój">
         {leaving ? (

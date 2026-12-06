@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
-import { ROOMS_PATH, SESSION_REPLACED, type CreateRoomResponse, type LobbyCommand, type LobbyState } from "@mordokan/shared";
+import { ROOMS_PATH, SESSION_REPLACED, type ClientMessage, type CreateRoomResponse, type LobbyState, type ServerMessage } from "@mordokan/shared";
 
 const origin = "https://mordokan.test";
 const sockets = new Set<WebSocket>();
@@ -44,15 +44,19 @@ async function connect(path: string, cookie: string, connection = crypto.randomU
   sockets.add(socket);
 
   let latest: LobbyState | undefined;
+  let arenaFrameCount = 0;
   socket.addEventListener("message", (event) => {
-    latest = JSON.parse(String(event.data));
+    const message: ServerMessage = JSON.parse(String(event.data));
+    if (message.type === "lobby") latest = message;
+    if (message.type === "arena") arenaFrameCount++;
   });
   socket.accept();
 
   return {
     socket,
     connection,
-    send(command: LobbyCommand) {
+    get arenaFrameCount() { return arenaFrameCount; },
+    send(command: ClientMessage) {
       socket.send(JSON.stringify(command));
     },
     async waitFor(predicate: (state: LobbyState) => boolean, timeout = 2000) {
@@ -143,15 +147,21 @@ it("broadcasts both seats and synchronizes countdown, cancellation and rematch",
   guest.send({ type: "set-ready", ready: false });
   await host.waitFor((state) => state.phase.kind === "waiting" && state.players.some(({ seat, ready }) => seat === 2 && !ready));
   guest.send({ type: "set-ready", ready: true });
-  await Promise.all([
+  const [firstFight] = await Promise.all([
     host.waitFor((state) => state.phase.kind === "fighting", 5000),
     guest.waitFor((state) => state.phase.kind === "fighting", 5000),
   ]);
 
+  if (firstFight.phase.kind !== "fighting") throw new Error("Missing match ID");
+  const { matchId } = firstFight.phase;
+  await expect.poll(() => host.arenaFrameCount).toBeGreaterThan(0);
   guest.send({ type: "end-match" });
   await host.waitFor((state) => state.phase.kind === "finished" && state.players.every(({ ready }) => !ready));
+  const finishedFrameCount = host.arenaFrameCount;
+  host.send({ type: "move", matchId, direction: 1, sequence: 1 });
   host.send({ type: "set-ready", ready: true });
-  await guest.waitFor((state) => state.phase.kind === "finished" && state.players.some(({ seat, ready }) => seat === 1 && ready));
+  await host.waitFor((state) => state.phase.kind === "finished" && state.players.some(({ seat, ready }) => seat === 1 && ready));
+  expect(host.arenaFrameCount).toBe(finishedFrameCount);
   guest.send({ type: "set-ready", ready: true });
   const rematch = await host.waitFor((state) => state.phase.kind === "countdown");
   expect(rematch.phase).toMatchObject({ kind: "countdown", rematch: true });
