@@ -28,12 +28,17 @@ export interface SetReadyMessage {
   ready: boolean;
 }
 
-export type LobbyCommand = SelectCharacterMessage | SetReadyMessage;
+export interface EndMatchMessage {
+  type: "end-match";
+}
+
+export type LobbyCommand = SelectCharacterMessage | SetReadyMessage | EndMatchMessage;
 
 export type LobbyPhase =
   | { kind: "waiting" }
-  | { kind: "countdown"; startsAt: number }
-  | { kind: "starting" };
+  | { kind: "countdown"; startsAt: number; rematch: boolean }
+  | { kind: "fighting" }
+  | { kind: "finished" };
 
 export interface LobbyPlayer {
   seat: number;

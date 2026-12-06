@@ -38,7 +38,8 @@ export class FightRoom extends DurableObject<Env> {
         created_at INTEGER NOT NULL,
         expires_at INTEGER,
         countdown_ends_at INTEGER,
-        started_at INTEGER
+        started_at INTEGER,
+        finished_at INTEGER
       );
 
       CREATE TABLE IF NOT EXISTS seats (
@@ -59,6 +60,7 @@ export class FightRoom extends DurableObject<Env> {
     this.addMissingColumns("room", {
       countdown_ends_at: "INTEGER",
       started_at: "INTEGER",
+      finished_at: "INTEGER",
     });
     if (this.reserveDisconnectedSeats(Date.now())) {
       ctx.blockConcurrencyWhile(() => this.scheduleCleanup());
@@ -147,13 +149,13 @@ export class FightRoom extends DurableObject<Env> {
   async leaveRoom(token: string): Promise<void> {
     const hash = await tokenHash(token);
     const now = Date.now();
-    this.clearExpired(now);
+    const expiredSeat = this.clearExpired(now);
 
     const seat = this.activeSeat(hash);
     if (seat) {
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec("DELETE FROM seats WHERE session_hash = ?", hash);
-        this.cancelStart();
+        this.resetMatchState();
         this.expireIfEmpty(now);
       });
 
@@ -163,6 +165,8 @@ export class FightRoom extends DurableObject<Env> {
       }
       this.broadcastLobby();
     }
+
+    if (!seat && expiredSeat) this.broadcastLobby();
 
     await this.scheduleCleanup();
   }
@@ -234,7 +238,7 @@ export class FightRoom extends DurableObject<Env> {
     } catch {
       return;
     }
-    if (command?.type !== "select-character" && command?.type !== "set-ready") return;
+    if (command?.type !== "select-character" && command?.type !== "set-ready" && command?.type !== "end-match") return;
 
     const sessionHash = socket.deserializeAttachment();
     if (typeof sessionHash !== "string" || socket.readyState !== WebSocket.READY_STATE_OPEN) return;
@@ -243,10 +247,23 @@ export class FightRoom extends DurableObject<Env> {
     if (!seat) return;
     const now = Date.now();
     const finished = this.finishCountdown(now);
-    if (this.lobbyPhase().kind === "starting") {
-      if (finished) this.broadcastLobby();
+    const phase = this.lobbyPhase();
+    if (phase.kind === "fighting") {
+      if (command.type === "end-match") {
+        this.ctx.storage.transactionSync(() => {
+          this.ctx.storage.sql.exec(
+            "UPDATE room SET finished_at = ? WHERE id = 1 AND started_at IS NOT NULL AND finished_at IS NULL",
+            now,
+          );
+          this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
+        });
+        this.broadcastLobby();
+      }
+      if (finished && command.type !== "end-match") this.broadcastLobby();
       return;
     }
+
+    if (command.type === "end-match") return;
 
     const sql = this.ctx.storage.sql;
     if (command.type === "select-character") {
@@ -268,10 +285,7 @@ export class FightRoom extends DurableObject<Env> {
         } else {
           const players = this.connectedPlayers();
           if (players.length === MAX_PLAYERS && players.every(({ seat }) => seat.ready && seat.character_id)) {
-            sql.exec(
-              "UPDATE room SET countdown_ends_at = ? WHERE id = 1 AND countdown_ends_at IS NULL AND started_at IS NULL",
-              now + COUNTDOWN_MS,
-            );
+            sql.exec("UPDATE room SET countdown_ends_at = ? WHERE id = 1 AND countdown_ends_at IS NULL", now + COUNTDOWN_MS);
           }
         }
       });
@@ -282,19 +296,32 @@ export class FightRoom extends DurableObject<Env> {
   }
 
   private lobbyPhase(): LobbyPhase {
-    const room = this.ctx.storage.sql.exec<{ countdown_ends_at: number | null; started_at: number | null }>(
-      "SELECT countdown_ends_at, started_at FROM room WHERE id = 1",
+    const room = this.ctx.storage.sql.exec<{
+      countdown_ends_at: number | null;
+      started_at: number | null;
+      finished_at: number | null;
+    }>(
+      "SELECT countdown_ends_at, started_at, finished_at FROM room WHERE id = 1",
     ).toArray()[0];
-    if (room?.started_at != null) return { kind: "starting" };
-    if (room?.countdown_ends_at != null) return { kind: "countdown", startsAt: room.countdown_ends_at };
+    if (room?.countdown_ends_at != null) {
+      return { kind: "countdown", startsAt: room.countdown_ends_at, rematch: room.finished_at !== null };
+    }
+    if (room?.finished_at != null) return { kind: "finished" };
+    if (room?.started_at != null) return { kind: "fighting" };
     return { kind: "waiting" };
   }
 
   private cancelStart() {
     this.ctx.storage.sql.exec(
-      `UPDATE room SET countdown_ends_at = NULL, started_at = NULL
-       WHERE id = 1 AND (countdown_ends_at IS NOT NULL OR started_at IS NOT NULL)`,
+      "UPDATE room SET countdown_ends_at = NULL WHERE id = 1 AND countdown_ends_at IS NOT NULL",
     );
+  }
+
+  private resetMatchState() {
+    this.ctx.storage.sql.exec(
+      "UPDATE room SET countdown_ends_at = NULL, started_at = NULL, finished_at = NULL WHERE id = 1",
+    );
+    this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
   }
 
   private finishCountdown(now: number): boolean {
@@ -306,8 +333,9 @@ export class FightRoom extends DurableObject<Env> {
       this.cancelStart();
     } else {
       this.ctx.storage.sql.exec(
-        "UPDATE room SET started_at = countdown_ends_at, countdown_ends_at = NULL WHERE id = 1",
+        "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL WHERE id = 1",
       );
+      this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
     }
     return true;
   }
@@ -339,8 +367,8 @@ export class FightRoom extends DurableObject<Env> {
   override async alarm() {
     const now = Date.now();
     const disconnected = this.reserveDisconnectedSeats(now);
-    this.clearExpired(now);
-    if (this.finishCountdown(now) || disconnected) this.broadcastLobby();
+    const expiredSeat = this.clearExpired(now);
+    if (this.finishCountdown(now) || disconnected || expiredSeat) this.broadcastLobby();
     await this.scheduleCleanup();
   }
 
@@ -359,7 +387,8 @@ export class FightRoom extends DurableObject<Env> {
     return disconnected.length > 0;
   }
 
-  private clearExpired(now: number) {
+  private clearExpired(now: number): boolean {
+    let expiredSeat = false;
     this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const latest = sql.exec<{ deadline: number | null }>(
@@ -368,10 +397,13 @@ export class FightRoom extends DurableObject<Env> {
       ).one().deadline;
       if (latest !== null) {
         sql.exec("DELETE FROM seats WHERE reserved_until <= ?", now);
+        this.resetMatchState();
         this.expireIfEmpty(latest);
+        expiredSeat = true;
       }
       sql.exec("DELETE FROM room WHERE expires_at <= ?", now);
     });
+    return expiredSeat;
   }
 
   private expireIfEmpty(emptySince: number) {

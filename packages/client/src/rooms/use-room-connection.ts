@@ -28,6 +28,10 @@ export function useRoomConnection(roomId: string | null) {
     sendCommand({ type: "set-ready", ready });
   }
 
+  function endMatch() {
+    sendCommand({ type: "end-match" });
+  }
+
   function reconnect() {
     setConnection({ kind: "checking" });
     setConnectionAttempt((attempt) => attempt + 1);
@@ -126,5 +130,5 @@ export function useRoomConnection(roomId: string | null) {
     };
   }, [roomId, connectionAttempt]);
 
-  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect, selectCharacter, setReady };
+  return { connection: roomId ? connection : { kind: "idle" } as const, reconnect, selectCharacter, setReady, endMatch };
 }
