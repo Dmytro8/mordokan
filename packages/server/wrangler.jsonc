@@ -11,6 +11,11 @@
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "FightRoom" }]
   },
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "ROOMS", "class_name": "FightRoom" }]
+    }
+  },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FightRoom"] }
   ]
