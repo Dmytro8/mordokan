@@ -46,10 +46,11 @@ export class ArenaSimulation {
     if ((direction !== -1 && direction !== 0 && direction !== 1) || !this.acceptInput(seat, command)) return;
 
     this.movement[seat] = { direction, expiresAtTick: this.tick + INPUT_LIFETIME_TICKS };
+    this.combat.turnForMovement(seat, direction, this.tick);
   }
 
   applyAttack(seat: ArenaSeat, command: AttackCommand) {
-    if (this.acceptInput(seat, command)) this.combat.startAttack(seat, this.tick, this.heldDirection(seat));
+    if (this.acceptInput(seat, command)) this.combat.startAttack(seat, this.tick);
   }
 
   clearInput(seat: ArenaSeat) {
@@ -63,7 +64,7 @@ export class ArenaSimulation {
   }
 
   private displacement(seat: ArenaSeat, tick: number) {
-    return this.combat.movementDirection(seat, this.heldDirection(seat), tick) * MOVEMENT_PER_TICK;
+    return this.combat.turnForMovement(seat, this.heldDirection(seat), tick) * MOVEMENT_PER_TICK;
   }
 
   step() {

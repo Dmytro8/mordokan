@@ -1,5 +1,6 @@
-import { ARENA_TICKS_PER_SECOND, MATCH_DURATION_TICKS, RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type ArenaSnapshot, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
+import { ARENA_TICKS_PER_SECOND, MATCH_DURATION_TICKS, RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArenaPlayback } from "../arena/arena-playback";
 
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
@@ -16,7 +17,7 @@ export function useRoomConnection(roomId: string | null) {
   const [connection, setConnection] = useState<Connection>({ kind: roomId ? "checking" : "idle" });
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const activeSocket = useRef<WebSocket | null>(null);
-  const arenaSnapshot = useRef<ArenaSnapshot | null>(null);
+  const [arenaPlayback] = useState(() => new ArenaPlayback());
   const [arenaHud, setArenaHud] = useState<{
     matchId: string;
     health: readonly [number, number];
@@ -99,13 +100,13 @@ export function useRoomConnection(roomId: string | null) {
         let clockOffset: number | undefined;
         let opponentArrival: number | undefined;
         let matchId: string | undefined;
+        let resultMatchId: string | undefined;
         current.onmessage = (event: MessageEvent<string>) => {
           if (controller.signal.aborted || socket !== current) return;
           const message: ServerMessage = JSON.parse(event.data);
           if (message.type === "arena") {
-            if (message.matchId === matchId && message.tick > (arenaSnapshot.current?.tick ?? -1)) {
-              const previous = arenaSnapshot.current;
-              arenaSnapshot.current = message;
+            const previous = arenaPlayback.snapshot;
+            if (message.matchId === (matchId ?? resultMatchId) && arenaPlayback.accept(message) && matchId) {
               const [left, right] = message.fighters;
               const remainingSeconds = secondsRemaining(message.tick);
               if (!previous || remainingSeconds !== secondsRemaining(previous.tick) ||
@@ -125,10 +126,9 @@ export function useRoomConnection(roomId: string | null) {
           }
           if (message.type !== "lobby") return;
           const { phase } = message;
-          const nextMatchId = phase.kind === "fighting" ? phase.matchId : undefined;
-          const resultMatchId = "result" in phase ? phase.result?.matchId : undefined;
-          if (arenaSnapshot.current?.matchId !== (nextMatchId ?? resultMatchId)) arenaSnapshot.current = null;
-          matchId = nextMatchId;
+          matchId = phase.kind === "fighting" ? phase.matchId : undefined;
+          resultMatchId = "result" in phase ? phase.result?.matchId : undefined;
+          if (arenaPlayback.snapshot?.matchId !== (matchId ?? resultMatchId)) arenaPlayback.reset();
           if (clockSentAt === undefined) {
             clockSentAt = performance.now();
             current.send(JSON.stringify({ type: "sync-clock" }));
@@ -147,7 +147,7 @@ export function useRoomConnection(roomId: string | null) {
         current.onclose = (event) => {
           if (activeSocket.current === current) {
             activeSocket.current = null;
-            arenaSnapshot.current = null;
+            arenaPlayback.reset();
           }
           window.clearTimeout(handshakeTimer);
           if (controller.signal.aborted) return;
@@ -175,15 +175,15 @@ export function useRoomConnection(roomId: string | null) {
       window.clearTimeout(handshakeTimer);
       if (activeSocket.current === socket) {
         activeSocket.current = null;
-        arenaSnapshot.current = null;
+        arenaPlayback.reset();
       }
       socket?.close();
     };
-  }, [roomId, connectionAttempt]);
+  }, [roomId, connectionAttempt, arenaPlayback]);
 
   return {
     connection: roomId ? connection : { kind: "idle" } as const,
-    arenaSnapshot,
+    arenaPlayback,
     arenaHud,
     sendArenaInput: sendCommand,
     reconnect,

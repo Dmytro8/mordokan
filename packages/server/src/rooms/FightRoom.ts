@@ -5,10 +5,12 @@ import {
   CHARACTERS,
   COUNTDOWN_MS,
   EMPTY_ROOM_MS,
+  MATCH_DURATION_TICKS,
   MAX_PLAYERS,
   RESERVATION_MS,
   SESSION_ENDED,
   SESSION_REPLACED,
+  type ArenaSnapshot,
   type CharacterId,
   type ClientMessage,
   type LobbyPhase,
@@ -16,6 +18,7 @@ import {
   type MatchResult,
 } from "@mordokan/shared";
 import { ArenaSimulation } from "./arena-simulation.js";
+import { resolveMatchResult } from "./match-result.js";
 import { newToken, readSession, tokenHash } from "./session-credentials.js";
 
 const HOST_SEAT = 1;
@@ -48,7 +51,8 @@ export class FightRoom extends DurableObject<Env> {
         countdown_ends_at INTEGER,
         started_at INTEGER,
         finished_at INTEGER,
-        match_result TEXT
+        match_result TEXT,
+        knockout_snapshot TEXT
       );
 
       CREATE TABLE IF NOT EXISTS seats (
@@ -71,11 +75,21 @@ export class FightRoom extends DurableObject<Env> {
       started_at: "INTEGER",
       finished_at: "INTEGER",
       match_result: "TEXT",
+      knockout_snapshot: "TEXT",
     });
-    const activeMatch = ctx.storage.sql.exec(
-      "SELECT id FROM room WHERE started_at IS NOT NULL AND finished_at IS NULL",
-    ).toArray().length > 0;
-    if (activeMatch) ctx.storage.transactionSync(() => this.interruptFight());
+    const activeMatch = ctx.storage.sql.exec<{ knockout_snapshot: string | null }>(
+      "SELECT knockout_snapshot FROM room WHERE started_at IS NOT NULL AND finished_at IS NULL",
+    ).toArray()[0];
+    if (activeMatch) {
+      const savedKnockout = activeMatch.knockout_snapshot;
+      const snapshot: ArenaSnapshot | null = savedKnockout ? JSON.parse(savedKnockout) : null;
+      const outcome = snapshot && resolveMatchResult(
+        { 1: snapshot.fighters[0].health, 2: snapshot.fighters[1].health },
+        MATCH_DURATION_TICKS - snapshot.tick,
+      );
+      if (snapshot && outcome) this.saveMatchResult({ matchId: snapshot.matchId, ...outcome }, savedKnockout);
+      else ctx.storage.transactionSync(() => this.interruptFight());
+    }
     const disconnected = this.reserveDisconnectedSeats(Date.now());
     if (activeMatch) this.broadcastLobby();
     if (disconnected) {
@@ -245,6 +259,12 @@ export class FightRoom extends DurableObject<Env> {
 
     this.finishCountdown(Date.now());
     this.broadcastLobby(undefined, previousSockets.length === 0 ? seat.seat : undefined);
+    if (!this.arena) {
+      const result = this.ctx.storage.sql.exec<{ knockout_snapshot: string | null }>(
+        "SELECT knockout_snapshot FROM room WHERE id = 1 AND finished_at IS NOT NULL",
+      ).toArray()[0];
+      if (result?.knockout_snapshot) server.send(result.knockout_snapshot);
+    }
     await this.scheduleCleanup();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -341,7 +361,7 @@ export class FightRoom extends DurableObject<Env> {
   private resetMatchState() {
     this.stopArena();
     this.ctx.storage.sql.exec(
-      "UPDATE room SET countdown_ends_at = NULL, started_at = NULL, finished_at = NULL, match_result = NULL WHERE id = 1",
+      "UPDATE room SET countdown_ends_at = NULL, started_at = NULL, finished_at = NULL, match_result = NULL, knockout_snapshot = NULL WHERE id = 1",
     );
     this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
   }
@@ -362,6 +382,16 @@ export class FightRoom extends DurableObject<Env> {
     this.arena = undefined;
   }
 
+  private saveMatchResult(result: MatchResult, knockoutSnapshot: string | null) {
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE room SET finished_at = ?, match_result = ?, knockout_snapshot = ? WHERE id = 1",
+        Date.now(), JSON.stringify(result), knockoutSnapshot,
+      );
+      this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
+    });
+  }
+
   private startArena() {
     const arena = new ArenaSimulation(crypto.randomUUID());
     this.arena = arena;
@@ -369,19 +399,13 @@ export class FightRoom extends DurableObject<Env> {
       const tick = arena.step();
       const snapshot = arena.snapshot();
       const result = arena.result;
-      if (result) {
-        this.ctx.storage.transactionSync(() => {
-          this.ctx.storage.sql.exec(
-            "UPDATE room SET finished_at = ?, match_result = ? WHERE id = 1",
-            Date.now(), JSON.stringify(result),
-          );
-          this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
-        });
-        this.stopArena();
-      }
       if (!result && tick % ARENA_SNAPSHOT_STEPS !== 0 &&
           !snapshot.fighters.some(({ attackPhase }) => attackPhase === "active")) return;
       const message = JSON.stringify(snapshot);
+      if (result) {
+        this.saveMatchResult(result, result.reason === "timeout" ? null : message);
+        this.stopArena();
+      }
       for (const socket of this.openSockets()) socket.send(message);
       if (result) this.broadcastLobby();
     }, ARENA_STEP_MS);
@@ -401,7 +425,7 @@ export class FightRoom extends DurableObject<Env> {
     } else {
       this.ctx.storage.transactionSync(() => {
         this.ctx.storage.sql.exec(
-          "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL, match_result = NULL WHERE id = 1",
+          "UPDATE room SET started_at = countdown_ends_at, finished_at = NULL, countdown_ends_at = NULL, match_result = NULL, knockout_snapshot = NULL WHERE id = 1",
         );
         this.ctx.storage.sql.exec("UPDATE seats SET ready = 0");
       });
@@ -534,12 +558,13 @@ export class FightRoom extends DurableObject<Env> {
     }));
     const phase = this.lobbyPhase();
     const serverTime = Date.now();
-    const snapshot = this.arena && JSON.stringify(this.arena.snapshot());
+    const snapshot = this.arena?.snapshot();
+    const arenaMessage = snapshot && JSON.stringify(snapshot);
 
     for (const { socket, seat } of connected) {
       const state: LobbyState = { type: "lobby", playerCount: players.length, seat: seat.seat, players, phase, serverTime, joinedSeat };
       socket.send(JSON.stringify(state));
-      if (snapshot) socket.send(snapshot);
+      if (arenaMessage) socket.send(arenaMessage);
     }
   }
 }

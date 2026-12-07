@@ -44,13 +44,13 @@ async function connect(path: string, cookie: string, connection = crypto.randomU
   sockets.add(socket);
 
   let latest: LobbyState | undefined;
-  let arena: ArenaSnapshot | undefined;
+  let latestArena: ArenaSnapshot | undefined;
   let arenaFrameCount = 0;
   socket.addEventListener("message", (event) => {
     const message: ServerMessage = JSON.parse(String(event.data));
     if (message.type === "lobby") latest = message;
     if (message.type === "arena") {
-      arena = message;
+      latestArena = message;
       arenaFrameCount++;
     }
   });
@@ -60,7 +60,7 @@ async function connect(path: string, cookie: string, connection = crypto.randomU
     socket,
     connection,
     get arenaFrameCount() { return arenaFrameCount; },
-    get arena() { return arena; },
+    get arena() { return latestArena; },
     send(command: ClientMessage) {
       socket.send(JSON.stringify(command));
     },
@@ -80,6 +80,53 @@ afterEach(() => {
   }
   sockets.clear();
 });
+
+it("restores a knockout saved by the combat branch as an official result", async () => {
+  const { roomId, path, inviteToken, hostCookie } = await createRoom();
+  const host = await connect(path, hostCookie);
+  const guestCookie = sessionCookie(await joinRoom(path, inviteToken));
+  const guest = await connect(path, guestCookie);
+  await host.waitFor((state) => state.playerCount === 2);
+  host.send({ type: "select-character", characterId: "fighter-a" });
+  guest.send({ type: "select-character", characterId: "fighter-b" });
+  await host.waitFor((state) => state.players.every(({ characterId }) => characterId !== null));
+  host.send({ type: "set-ready", ready: true });
+  guest.send({ type: "set-ready", ready: true });
+  const { phase } = await host.waitFor((state) => state.phase.kind === "fighting", 5000);
+  if (phase.kind !== "fighting") throw new Error("Missing match ID");
+  const { matchId } = phase;
+
+  let sequence = 0;
+  const moveRight = () => host.send({ type: "move", matchId, direction: 1, sequence: ++sequence });
+  moveRight();
+  const refresh = setInterval(moveRight, 100);
+  try {
+    await expect.poll(() => guest.arena?.positions[0] ?? 0, { timeout: 4000 }).toBeGreaterThanOrEqual(650);
+  } finally {
+    clearInterval(refresh);
+  }
+  host.send({ type: "move", matchId, direction: 0, sequence: ++sequence });
+  for (const health of [80, 60, 40, 20, 0]) {
+    host.send({ type: "attack", matchId, sequence: ++sequence });
+    await expect.poll(() => guest.arena?.fighters[1].health, { interval: 20 }).toBe(health);
+    if (health > 0) await expect.poll(() => guest.arena?.fighters[0].attackPhase).toBe("ready");
+  }
+
+  const knockout = guest.arena;
+  await guest.waitFor((state) => state.phase.kind === "finished");
+  const room = env.ROOMS.get(env.ROOMS.idFromString(roomId));
+  await runInDurableObject(room, (_instance, { storage }) => {
+    storage.sql.exec("UPDATE room SET finished_at = NULL WHERE id = 1");
+    storage.sql.exec("ALTER TABLE room DROP COLUMN match_result");
+  });
+  await evictDurableObject(room);
+  const replacement = await connect(path, guestCookie);
+  expect((await replacement.waitFor((state) => state.phase.kind === "finished")).phase).toEqual({
+    kind: "finished",
+    result: { matchId, reason: "knockout", winnerSeat: 1, health: { 1: 100, 2: 0 } },
+  });
+  await expect.poll(() => replacement.arena).toEqual(knockout);
+}, 15000);
 
 it("validates the invitation, preserves an existing session and rejects a third player", async () => {
   const { path, inviteToken, hostCookie } = await createRoom();
@@ -129,7 +176,7 @@ it("resumes a disconnected session and prevents an old tab from taking it back",
 });
 
 it("shares and restores the knockout result until the rematch starts or a seat is released", async () => {
-  const { path, inviteToken, hostCookie } = await createRoom();
+  const { roomId, path, inviteToken, hostCookie } = await createRoom();
   const host = await connect(path, hostCookie);
   await host.waitFor((state) => state.seat === 1 && state.playerCount === 1);
   const cookie = sessionCookie(await joinRoom(path, inviteToken));
@@ -194,8 +241,11 @@ it("shares and restores the knockout result until the rematch starts or a seat i
   expect(afterReplay.phase).toEqual(finishedPhase);
   expect(host.arenaFrameCount).toBe(finishedFrameCount);
 
+  const finalFrame = host.arena;
+  await evictDurableObject(env.ROOMS.get(env.ROOMS.idFromString(roomId)));
   const newTab = await connect(path, cookie);
   expect((await newTab.waitFor((state) => state.phase.kind === "finished")).phase).toEqual(finishedPhase);
+  await expect.poll(() => newTab.arena).toEqual(finalFrame);
   newTab.send({ type: "set-ready", ready: true });
   const rematch = await host.waitFor((state) => state.phase.kind === "countdown");
   expect(rematch.phase).toMatchObject({ kind: "countdown", rematch: true, result });
@@ -218,6 +268,7 @@ it("migrates a finished room without the result column and starts a rematch", as
   await runInDurableObject(room, (_instance, { storage }) => {
     storage.sql.exec("UPDATE room SET started_at = ?, finished_at = ?", Date.now() - 1000, Date.now());
     storage.sql.exec("ALTER TABLE room DROP COLUMN match_result");
+    storage.sql.exec("ALTER TABLE room DROP COLUMN knockout_snapshot");
   });
   await evictDurableObject(room);
 
