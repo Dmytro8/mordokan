@@ -112,6 +112,7 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
       </header>
 
       {children({
+        players: connection.kind === "connected" ? connection.players : [],
         seat: connection.kind === "connected" ? connection.seat : undefined,
         matchId,
         resultMatchId,

@@ -2,7 +2,7 @@ import {
   ARENA_SNAPSHOT_STEPS,
   ARENA_STEP_MS,
   ARENA_WIDTH,
-  FIGHTER_WIDTH,
+  type LobbyPlayer,
   MATCH_DURATION_SECONDS,
   MAX_HEALTH,
   MOVEMENT_REFRESH_MS,
@@ -17,6 +17,7 @@ import { ArenaHealth } from "./ArenaHealth";
 import type { ArenaPlayback } from "./arena-playback";
 
 export type ArenaProps = {
+  players: readonly LobbyPlayer[];
   seat?: number;
   matchId?: string;
   resultMatchId?: string;
@@ -26,18 +27,16 @@ export type ArenaProps = {
   sendArenaInput(command: ArenaCommand): void;
 };
 
-type ArenaView = Pick<ArenaProps, "seat" | "matchId" | "resultMatchId">;
+type ArenaView = Pick<ArenaProps, "players" | "seat" | "matchId" | "resultMatchId">;
 type RenderedFighter = {
   index: 0 | 1;
-  body: Phaser.GameObjects.Rectangle;
-  fist: Phaser.GameObjects.Rectangle;
+  body: Phaser.GameObjects.Sprite;
+  marker: Phaser.GameObjects.Rectangle;
 };
 type Arrow = "ArrowLeft" | "ArrowRight";
 const SNAPSHOT_INTERVAL_MS = ARENA_STEP_MS * ARENA_SNAPSHOT_STEPS;
 const ARENA_HEIGHT = 520;
 const FIGHTER_COLORS = [0xf16861, 0x69c6d6] as const;
-const FIST_LENGTH_BY_PHASE = { ready: 11, windup: 6, active: 39, recovery: 20 };
-
 class ArenaScene extends Phaser.Scene {
   private fighters: RenderedFighter[] = [];
   private matchId: string | undefined;
@@ -52,27 +51,42 @@ class ArenaScene extends Phaser.Scene {
     super();
   }
 
+  preload() {
+    for (const hero of ["cinder", "rime"]) {
+      this.load.spritesheet(hero, `/heroes/${hero}.png`, { frameWidth: 36, frameHeight: 36 });
+    }
+  }
+
   create() {
-    this.add.rectangle(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, ARENA_WIDTH, ARENA_HEIGHT, 0x151a25);
-    this.add.circle(480, 190, 96, 0x272d3c);
+    this.add.rectangle(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, ARENA_WIDTH, ARENA_HEIGHT, 0x332c42);
+    this.add.circle(635, 165, 74, 0xffb772);
+    const peaks = this.add.graphics();
+    peaks.fillStyle(0x5d4656);
+    const ridge = [[0, 210], [154, 132], [330, 250], [460, 175], [570, 248],
+      [806, 119], [960, 205], [960, 365], [0, 365]];
+    peaks.fillPoints(ridge.map(([x, y]) => new Phaser.Math.Vector2(x, y)), true);
+    for (const x of [70, 180, 766, 885]) {
+      this.add.rectangle(x, 280, 28, 170, 0x312c3b);
+      this.add.rectangle(x, 194, 44, 13, 0x413442);
+    }
     this.add.rectangle(480, 442, ARENA_WIDTH, 156, 0x212838);
     this.add.rectangle(480, 365, ARENA_WIDTH, 2, 0x536279);
 
     this.fighters = ([0, 1] as const).map((index) => ({
       index,
-      body: this.add.rectangle(START_POSITIONS[index], 318, FIGHTER_WIDTH, 92, FIGHTER_COLORS[index]),
-      fist: this.add.rectangle(0, 0, 1, 1).setDepth(1),
+      body: this.add.sprite(START_POSITIONS[index], 361, index === 0 ? "cinder" : "rime").setOrigin(0.5, 0.88).setScale(3),
+      marker: this.add.rectangle(START_POSITIONS[index], 369, 38, 6, FIGHTER_COLORS[index]),
     }));
   }
 
   update(time: number) {
-    const { matchId: activeMatchId, resultMatchId, seat } = this.readView();
+    const { matchId: activeMatchId, resultMatchId, seat, players } = this.readView();
     const matchId = activeMatchId ?? resultMatchId;
     const snapshot = this.playback.snapshot;
     if (seat !== this.seat) {
       this.seat = seat;
-      this.fighters.forEach(({ body, index }) => {
-        body.setStrokeStyle(seat === index + 1 ? 3 : 0, 0xffffff);
+      this.fighters.forEach(({ marker, index }) => {
+        marker.setStrokeStyle(seat === index + 1 ? 3 : 0, 0xffffff);
       });
     }
 
@@ -94,19 +108,19 @@ class ArenaScene extends Phaser.Scene {
       Phaser.Math.Linear(this.from[0], this.to[0], progress),
       Phaser.Math.Linear(this.from[1], this.to[1], progress),
     ];
-    this.fighters.forEach(({ body, fist, index }) => {
+    this.fighters.forEach(({ body, marker, index }) => {
       const state = snapshot?.matchId === matchId ? this.playback.fighter(index, time) : undefined;
-      const facing = state?.facing ?? (index === 0 ? 1 : -1);
-      const phase = activeMatchId || state?.phase === "active" ? state?.phase ?? "ready" : "ready";
-      const color = state?.hit ? 0xfff0cc : state?.health === 0 ? 0x687180 : FIGHTER_COLORS[index];
-      const length = FIST_LENGTH_BY_PHASE[phase];
-      body.x = this.positions[index];
-      body.setFillStyle(color, phase === "windup" && !state?.hit ? 0.62 : 1);
-      fist
-        .setPosition(body.x + facing * (FIGHTER_WIDTH / 2 + length / 2 - 2), 310)
-        .setDisplaySize(length, 13)
-        .setFillStyle(phase === "active" ? 0xffbc69 : color)
-        .setVisible(activeMatchId !== undefined || phase === "active");
+      const choice = players.find((player) => player.seat === index + 1)?.characterId;
+      const hero = (choice ?? (index === 0 ? "fighter-a" : "fighter-b")) === "fighter-a" ? "cinder" : "rime";
+      const moving = !!activeMatchId && progress < 1 && this.from[index] !== this.to[index];
+      const attackFrames = { ready: moving ? Math.floor(time / 100) % 2 : 0, windup: 2, active: 3, recovery: 4 };
+      const down = state?.health === 0;
+      const frame = down && !state?.hit ? 5 : attackFrames[state?.phase ?? "ready"];
+      body.setTexture(hero, frame).setFlipX((state?.facing ?? (index === 0 ? 1 : -1)) < 0);
+      body.x = marker.x = this.positions[index];
+      if (state?.hit) body.setTint(0xfff0cc).setTintFill();
+      else body.clearTint();
+      marker.setFillStyle(down ? 0x687180 : FIGHTER_COLORS[index]);
     });
   }
 }
@@ -117,17 +131,17 @@ function movementDirection(keys: ReadonlySet<Arrow>): MovementDirection {
 }
 
 export function Arena({
-  seat, matchId, resultMatchId, playback, health = [MAX_HEALTH, MAX_HEALTH],
+  players, seat, matchId, resultMatchId, playback, health = [MAX_HEALTH, MAX_HEALTH],
   remainingSeconds = MATCH_DURATION_SECONDS, sendArenaInput,
 }: ArenaProps) {
   const parent = useRef<HTMLDivElement>(null);
   const keys = useRef(new Set<Arrow>());
   const sequence = useRef(0);
-  const view = useRef({ seat, matchId, resultMatchId });
+  const view = useRef({ players, seat, matchId, resultMatchId });
 
   useLayoutEffect(() => {
-    view.current = { seat, matchId, resultMatchId };
-  }, [seat, matchId, resultMatchId]);
+    view.current = { players, seat, matchId, resultMatchId };
+  }, [players, seat, matchId, resultMatchId]);
 
   const sendDirection = useCallback((direction: MovementDirection) => {
     if (matchId) sendArenaInput({ type: "move", matchId, sequence: ++sequence.current, direction });
@@ -186,6 +200,7 @@ export function Arena({
 
     const game = new Phaser.Game({
       type: Phaser.AUTO,
+      pixelArt: true,
       parent: parent.current,
       width: ARENA_WIDTH,
       height: ARENA_HEIGHT,
@@ -220,7 +235,7 @@ export function Arena({
       />
       {matchId && (
         <p id="arena-controls">
-          Twoja postać ma białą obwódkę. Kliknij arenę lub przejdź do niej Tabem. Strzałki poruszają postacią, a J zadaje cios.
+          Twój znacznik pod postacią ma białą obwódkę. Kliknij arenę lub przejdź do niej Tabem. Strzałki poruszają postacią, a J zadaje cios.
         </p>
       )}
     </div>

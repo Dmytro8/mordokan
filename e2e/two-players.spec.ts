@@ -41,10 +41,10 @@ lobbyTest("gość dołącza przez link, a obaj gracze widzą potwierdzenia", asy
 });
 
 lobbyTest("obaj gracze mogą anulować odliczanie przed pierwszą walką", async ({ players: { host, guest } }) => {
-  await host.getByRole("button", { name: "Postać A" }).click();
-  await guest.getByRole("button", { name: "Postać B" }).click();
-  await expect(host.getByText(/wybrał: Postać B/)).toBeVisible();
-  await expect(guest.getByText(/wybrał: Postać A/)).toBeVisible();
+  await host.getByRole("button", { name: "Cinder" }).click();
+  await guest.getByRole("button", { name: "Rime" }).click();
+  await expect(host.getByText(/wybrał: Rime/)).toBeVisible();
+  await expect(guest.getByText(/wybrał: Cinder/)).toBeVisible();
 
   await host.getByRole("button", { name: "Gotowy", exact: true }).click();
   await expect(guest.getByText("Drugi gracz jest gotowy.")).toBeVisible();
@@ -92,9 +92,9 @@ lobbyTest("spóźniona wiadomość o odliczaniu nie włącza ponownie anulowania
   });
   await guest.reload();
   await expect(guest.getByText(guestConfirmation)).toBeVisible();
-  await host.getByRole("button", { name: "Postać A" }).click();
-  await guest.getByRole("button", { name: "Postać B" }).click();
-  await expect(host.getByText(/wybrał: Postać B/)).toBeVisible();
+  await host.getByRole("button", { name: "Cinder" }).click();
+  await guest.getByRole("button", { name: "Rime" }).click();
+  await expect(host.getByText(/wybrał: Rime/)).toBeVisible();
   await host.getByRole("button", { name: "Gotowy", exact: true }).click();
   await guest.getByRole("button", { name: "Gotowy", exact: true }).click();
 
@@ -125,8 +125,8 @@ lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", a
   const hostState = watchArena(host);
   const guestState = watchArena(guest);
   await Promise.all([host.reload(), guest.reload()]);
-  await host.getByRole("button", { name: "Postać A" }).click();
-  await guest.getByRole("button", { name: "Postać B" }).click();
+  await host.getByRole("button", { name: "Cinder" }).click();
+  await guest.getByRole("button", { name: "Rime" }).click();
   await host.getByRole("button", { name: "Gotowy", exact: true }).click();
   await guest.getByRole("button", { name: "Gotowy", exact: true }).click();
 
@@ -245,8 +245,8 @@ async function renderedPositions(canvas: Locator, colors = [[0xf1, 0x68, 0x61], 
     if (!context) throw new Error("Could not read arena screenshot");
     context.drawImage(image, 0, 0);
 
-    // Sample a horizontal row through the colored interiors of both fighters.
-    const fighterRow = Math.round(imageCanvas.height * 318 / 520);
+    // Sample a horizontal row through the seat markers underneath the fighters.
+    const fighterRow = Math.round(imageCanvas.height * 369 / 520);
     const pixels = context.getImageData(0, fighterRow, imageCanvas.width, 1).data;
     return colors.map(([red, green, blue]) => {
       let total = 0;
@@ -268,8 +268,8 @@ lobbyTest("ruch obu graczy jest wspólny, a przejęcie i rozłączenie zachowuj�
   const hostState = watchArena(host);
   const guestState = watchArena(guest);
   await Promise.all([host.reload(), guest.reload()]);
-  await host.getByRole("button", { name: "Postać A" }).click();
-  await guest.getByRole("button", { name: "Postać A" }).click();
+  await host.getByRole("button", { name: "Cinder" }).click();
+  await guest.getByRole("button", { name: "Cinder" }).click();
 
   async function readyBoth() {
     for (const player of [host, guest]) {

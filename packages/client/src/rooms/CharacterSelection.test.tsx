@@ -15,7 +15,7 @@ describe("character selection", () => {
       />,
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent("Drugi gracz wybrał: Postać B.");
+    expect(screen.getByRole("status")).toHaveTextContent("Drugi gracz wybrał: Rime.");
   });
 
 });
