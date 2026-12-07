@@ -115,10 +115,11 @@ class ArenaScene extends Phaser.Scene {
       const moving = !!activeMatchId && progress < 1 && this.from[index] !== this.to[index];
       const attackFrames = { ready: moving ? Math.floor(time / 100) % 2 : 0, windup: 2, active: 3, recovery: 4 };
       const down = state?.health === 0;
-      const frame = down && !state?.hit ? 5 : attackFrames[state?.phase ?? "ready"];
+      const phase = activeMatchId || state?.phase === "active" ? state?.phase ?? "ready" : "ready";
+      const frame = down && !state?.hit ? 5 : attackFrames[phase];
       body.setTexture(hero, frame).setFlipX((state?.facing ?? (index === 0 ? 1 : -1)) < 0);
       body.x = marker.x = this.positions[index];
-      if (state?.hit) body.setTint(0xfff0cc).setTintFill();
+      if (state?.hit) body.setTint(0xfff0cc).setTintMode(Phaser.TintModes.FILL);
       else body.clearTint();
       marker.setFillStyle(down ? 0x687180 : FIGHTER_COLORS[index]);
     });
