@@ -1,5 +1,7 @@
 import { MAX_PLAYERS } from "@mordokan/shared";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CharacterSelection } from "./CharacterSelection";
+import { LobbyReady } from "./LobbyReady";
 import { InviteLink } from "./InviteLink";
 import { requestJoin, requestLeave, requestRoom } from "./room-api";
 import { useRoomConnection } from "./use-room-connection";
@@ -17,12 +19,19 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   const [joining, setJoining] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
-  const { connection, reconnect } = useRoomConnection(attempt?.roomId ?? null);
+  const autoJoinStarted = useRef<string | null>(null);
+  const { connection, reconnect, selectCharacter, setReady, endMatch } = useRoomConnection(attempt?.roomId ?? null);
   const inviteUrl = attempt?.inviteUrl ?? "";
   const inviteToken = inviteUrl
     ? new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("invite")
     : null;
   const connecting = connection.kind === "checking" || connection.kind === "reconnecting";
+
+  useEffect(() => {
+    if (!attempt || !inviteToken || connection.kind !== "idle" || autoJoinStarted.current === attempt.roomId) return;
+    autoJoinStarted.current = attempt.roomId;
+    void joinRoom();
+  }, [attempt, connection.kind, inviteToken]);
 
   function openRoom(roomId: string, invitation: string) {
     history.replaceState(null, "", invitation);
@@ -46,7 +55,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
   }
 
   async function joinRoom() {
-    if (!attempt || !inviteToken) return;
+    if (!attempt || !inviteToken || joining) return;
 
     setJoining(true);
     setError("");
@@ -62,7 +71,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
         return;
       }
 
-      openRoom(attempt.roomId, attempt.inviteUrl);
+      reconnect();
     } catch (cause) {
       console.error(cause);
       setError("Nie udało się dołączyć do pokoju. Spróbuj ponownie.");
@@ -70,7 +79,6 @@ export function RoomScreen({ children }: { children: ReactNode }) {
       setJoining(false);
     }
   }
-
   async function leaveRoom() {
     if (!attempt) return;
 
@@ -81,6 +89,7 @@ export function RoomScreen({ children }: { children: ReactNode }) {
       await requestLeave(attempt.roomId);
       history.replaceState(null, "", "/");
       setAttempt(null);
+      autoJoinStarted.current = null;
     } catch (cause) {
       console.error(cause);
       setError("Nie udało się opuścić pokoju. Spróbuj ponownie.");
@@ -104,6 +113,16 @@ export function RoomScreen({ children }: { children: ReactNode }) {
         ) : connection.kind === "connected" ? (
           <>
             <p role="status">Jesteś w pokoju jako gracz {connection.seat}.</p>
+            {connection.opponentArrival !== undefined && (
+              <p role="status">Gracz {connection.opponentArrival} dołączył do pokoju.</p>
+            )}
+            <CharacterSelection
+              seat={connection.seat}
+              players={connection.players}
+              locked={connection.phase.kind === "fighting"}
+              onSelect={selectCharacter}
+            />
+            <LobbyReady lobby={connection} onSetReady={setReady} onEndMatch={endMatch} />
             <InviteLink key={inviteUrl} url={inviteUrl} />
             <button type="button" onClick={() => void leaveRoom()}>Opuść pokój</button>
           </>
@@ -133,9 +152,10 @@ export function RoomScreen({ children }: { children: ReactNode }) {
                     {attempt ? (
                       <>
                         {inviteToken ? (
-                          <button type="button" disabled={joining} onClick={() => void joinRoom()}>
-                            {joining ? "Dołączanie…" : "Dołącz do pokoju"}
-                          </button>
+                          joining ? <p role="status">Dołączanie do pokoju…</p> :
+                            (autoJoinStarted.current === attempt.roomId || connection.kind === "expired") ? (
+                              <button type="button" onClick={() => void joinRoom()}>Spróbuj dołączyć ponownie</button>
+                            ) : <p role="status">Łączenie z pokojem…</p>
                         ) : (
                           <p role="alert">Link jest niepełny. Poproś o ponowne skopiowanie zaproszenia.</p>
                         )}

@@ -8,9 +8,12 @@
   "scripts": {
     "dev": "pnpm --filter @mordokan/shared build && pnpm --filter @mordokan/client build && concurrently --kill-others --names shared,server,client \"pnpm --filter @mordokan/shared dev\" \"pnpm --filter @mordokan/server dev\" \"pnpm --filter @mordokan/client dev\"",
     "build": "pnpm -r build",
+    "test": "pnpm --filter @mordokan/shared build && pnpm -r test",
+    "test:e2e": "playwright test",
     "deploy": "pnpm build && pnpm --filter @mordokan/server deploy"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "concurrently": "^9.2.1",
     "typescript": "~5.9.3"
   },

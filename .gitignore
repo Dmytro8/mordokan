@@ -8,3 +8,5 @@ dist/
 worker-configuration.d.ts
 .dev.vars
 .dev.vars.*
+/playwright-report/
+/test-results/
