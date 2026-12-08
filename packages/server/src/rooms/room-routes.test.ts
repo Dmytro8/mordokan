@@ -1,7 +1,7 @@
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, expect, it } from "vitest";
-import { ROOMS_PATH, SESSION_REPLACED, type ClientMessage, type CreateRoomResponse, type LobbyState, type ServerMessage } from "@mordokan/shared";
+import { ROOMS_PATH, SESSION_REPLACED, type ArenaSnapshot, type ClientMessage, type CreateRoomResponse, type LobbyState, type ServerMessage } from "@mordokan/shared";
 
 const origin = "https://mordokan.test";
 const sockets = new Set<WebSocket>();
@@ -45,11 +45,15 @@ async function connect(path: string, cookie: string, connection = crypto.randomU
   sockets.add(socket);
 
   let latest: LobbyState | undefined;
+  let latestArena: ArenaSnapshot | undefined;
   let arenaFrameCount = 0;
   socket.addEventListener("message", (event) => {
     const message: ServerMessage = JSON.parse(String(event.data));
     if (message.type === "lobby") latest = message;
-    if (message.type === "arena") arenaFrameCount++;
+    if (message.type === "arena") {
+      latestArena = message;
+      arenaFrameCount++;
+    }
   });
   socket.accept();
 
@@ -57,6 +61,7 @@ async function connect(path: string, cookie: string, connection = crypto.randomU
     socket,
     connection,
     get arenaFrameCount() { return arenaFrameCount; },
+    get arena() { return latestArena; },
     send(command: ClientMessage) {
       socket.send(JSON.stringify(command));
     },
@@ -76,6 +81,49 @@ afterEach(() => {
   }
   sockets.clear();
 });
+
+it("keeps the knockout and test finish available after the room hibernates", async () => {
+  const { roomId, path, inviteToken, hostCookie } = await createRoom();
+  const host = await connect(path, hostCookie);
+  const guestCookie = sessionCookie(await joinRoom(path, inviteToken));
+  const guest = await connect(path, guestCookie);
+  await host.waitFor((state) => state.playerCount === 2);
+  host.send({ type: "select-character", characterId: "fighter-a" });
+  guest.send({ type: "select-character", characterId: "fighter-b" });
+  await host.waitFor((state) => state.players.every(({ characterId }) => characterId !== null));
+  host.send({ type: "set-ready", ready: true });
+  guest.send({ type: "set-ready", ready: true });
+  const { phase } = await host.waitFor((state) => state.phase.kind === "fighting", 5000);
+  if (phase.kind !== "fighting") throw new Error("Missing match ID");
+  const { matchId } = phase;
+
+  let sequence = 0;
+  const moveRight = () => host.send({ type: "move", matchId, direction: 1, sequence: ++sequence });
+  moveRight();
+  const refresh = setInterval(moveRight, 100);
+  try {
+    await expect.poll(() => guest.arena?.positions[0] ?? 0, { timeout: 4000 }).toBeGreaterThanOrEqual(650);
+  } finally {
+    clearInterval(refresh);
+  }
+  host.send({ type: "move", matchId, direction: 0, sequence: ++sequence });
+  for (const health of [80, 60, 40, 20, 0]) {
+    host.send({ type: "attack", matchId, sequence: ++sequence });
+    await expect.poll(() => guest.arena?.fighters[1].health, { interval: 20 }).toBe(health);
+    if (health > 0) await expect.poll(() => guest.arena?.fighters[0].attackPhase).toBe("ready");
+  }
+
+  const knockout = guest.arena;
+  const room = env.ROOMS.get(env.ROOMS.idFromString(roomId));
+  await evictDurableObject(room);
+  const replacement = await connect(path, guestCookie);
+  expect((await replacement.waitFor(() => true)).phase).toEqual({ kind: "fighting", matchId });
+  await expect.poll(() => replacement.arena).toEqual(knockout);
+
+  await evictDurableObject(room);
+  host.send({ type: "end-match" });
+  await Promise.all([host, replacement].map((player) => player.waitFor((state) => state.phase.kind === "finished")));
+}, 15000);
 
 it("retries an unacknowledged takeover without displacing a newer tab", async () => {
   const { path, hostCookie } = await createRoom();
@@ -181,6 +229,7 @@ it("broadcasts both seats and synchronizes countdown, cancellation and rematch",
   await host.waitFor((state) => state.phase.kind === "finished" && state.players.every(({ ready }) => !ready));
   const finishedFrameCount = host.arenaFrameCount;
   host.send({ type: "move", matchId, direction: 1, sequence: 1 });
+  host.send({ type: "attack", matchId, sequence: 2 });
   host.send({ type: "set-ready", ready: true });
   await host.waitFor((state) => state.phase.kind === "finished" && state.players.some(({ seat, ready }) => seat === 1 && ready));
   expect(host.arenaFrameCount).toBe(finishedFrameCount);

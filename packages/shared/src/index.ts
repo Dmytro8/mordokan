@@ -1,3 +1,7 @@
+import type { AttackCommand, FighterSnapshot } from "./combat.js";
+
+export { MAX_HEALTH, type AttackCommand, type AttackPhase, type Facing, type FighterSnapshot } from "./combat.js";
+
 export const ROOMS_PATH = "/api/rooms";
 export const MAX_PLAYERS = 2;
 export const RESERVATION_MS = 60_000;
@@ -50,13 +54,15 @@ export interface MoveCommand {
   direction: MovementDirection;
 }
 
-export type ClientMessage = LobbyCommand | MoveCommand;
+export type ArenaCommand = MoveCommand | AttackCommand;
+export type ClientMessage = LobbyCommand | ArenaCommand;
 
 export interface ArenaSnapshot {
   type: "arena";
   matchId: string;
   tick: number;
   positions: readonly [number, number];
+  fighters: readonly [FighterSnapshot, FighterSnapshot];
 }
 
 export type LobbyPhase =

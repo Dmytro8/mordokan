@@ -1,5 +1,6 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type ArenaSnapshot, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
+import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArenaPlayback } from "../arena/arena-playback";
 
 type Connection =
   | { kind: "idle" | "checking" | "reconnecting" | "replaced" | "expired" }
@@ -12,7 +13,8 @@ export function useRoomConnection(roomId: string | null) {
   const [connection, setConnection] = useState<Connection>({ kind: roomId ? "checking" : "idle" });
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const activeSocket = useRef<WebSocket | null>(null);
-  const arenaSnapshot = useRef<ArenaSnapshot | null>(null);
+  const [arenaPlayback] = useState(() => new ArenaPlayback());
+  const [arenaHealth, setArenaHealth] = useState<{ matchId: string; values: readonly [number, number] }>();
 
   const sendCommand = useCallback((message: ClientMessage) => {
     const socket = activeSocket.current;
@@ -101,8 +103,12 @@ export function useRoomConnection(roomId: string | null) {
           if (controller.signal.aborted || socket !== current) return;
           const message: ServerMessage = JSON.parse(event.data);
           if (message.type === "arena") {
-            if (message.matchId === matchId && message.tick > (arenaSnapshot.current?.tick ?? -1)) {
-              arenaSnapshot.current = message;
+            const previous = arenaPlayback.snapshot;
+            if (message.matchId === matchId && arenaPlayback.accept(message)) {
+              const [left, right] = message.fighters;
+              if (left.health !== previous?.fighters[0].health || right.health !== previous?.fighters[1].health) {
+                setArenaHealth({ matchId: message.matchId, values: [left.health, right.health] });
+              }
             }
             return;
           }
@@ -116,7 +122,7 @@ export function useRoomConnection(roomId: string | null) {
           }
           if (message.type !== "lobby") return;
           const nextMatchId = message.phase.kind === "fighting" ? message.phase.matchId : undefined;
-          if (matchId !== nextMatchId) arenaSnapshot.current = null;
+          if (matchId !== nextMatchId) arenaPlayback.reset();
           matchId = nextMatchId;
           if (clockSentAt === undefined) {
             clockSentAt = performance.now();
@@ -137,7 +143,7 @@ export function useRoomConnection(roomId: string | null) {
         current.onclose = (event) => {
           if (activeSocket.current === current) {
             activeSocket.current = null;
-            arenaSnapshot.current = null;
+            arenaPlayback.reset();
           }
           window.clearTimeout(handshakeTimer);
           if (controller.signal.aborted) return;
@@ -165,16 +171,17 @@ export function useRoomConnection(roomId: string | null) {
       window.clearTimeout(handshakeTimer);
       if (activeSocket.current === socket) {
         activeSocket.current = null;
-        arenaSnapshot.current = null;
+        arenaPlayback.reset();
       }
       socket?.close();
     };
-  }, [roomId, connectionAttempt]);
+  }, [roomId, connectionAttempt, arenaPlayback]);
 
   return {
     connection: roomId ? connection : { kind: "idle" } as const,
-    arenaSnapshot,
-    sendMovement: sendCommand,
+    arenaPlayback,
+    arenaHealth,
+    sendArenaInput: sendCommand,
     reconnect,
     selectCharacter,
     setReady,
