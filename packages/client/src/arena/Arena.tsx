@@ -15,6 +15,7 @@ import Phaser from "phaser";
 import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { ArenaHealth } from "./ArenaHealth";
 import type { ArenaPlayback } from "./arena-playback";
+import { FIGHTER_FOOT_Y, FIGHTER_FRAME_SIZE, FighterMotion } from "./fighter-motion";
 
 export type ArenaProps = {
   players: readonly LobbyPlayer[];
@@ -31,12 +32,16 @@ type ArenaView = Pick<ArenaProps, "players" | "seat" | "matchId" | "resultMatchI
 type RenderedFighter = {
   index: 0 | 1;
   body: Phaser.GameObjects.Sprite;
+  previousPose: Phaser.GameObjects.Sprite;
   marker: Phaser.GameObjects.Rectangle;
   shadow: Phaser.GameObjects.Ellipse;
+  motion: FighterMotion;
+  poseChangedAt: number;
 };
 type Arrow = "ArrowLeft" | "ArrowRight";
 const SNAPSHOT_INTERVAL_MS = ARENA_STEP_MS * ARENA_SNAPSHOT_STEPS;
 const ARENA_HEIGHT = 520;
+const POSE_BLEND_MS = 26;
 const FIGHTER_COLORS = [0xf16861, 0x69c6d6] as const;
 class ArenaScene extends Phaser.Scene {
   private fighters: RenderedFighter[] = [];
@@ -56,7 +61,9 @@ class ArenaScene extends Phaser.Scene {
   preload() {
     this.load.image("coastal-fortress", "/arenas/coastal-fortress.webp");
     for (const hero of ["cinder", "rime"]) {
-      this.load.spritesheet(hero, `/heroes/${hero}-cinematic.webp`, { frameWidth: 192, frameHeight: 192 });
+      this.load.spritesheet(hero, `/heroes/${hero}-motion.webp`, {
+        frameWidth: FIGHTER_FRAME_SIZE, frameHeight: FIGHTER_FRAME_SIZE,
+      });
     }
   }
 
@@ -64,12 +71,22 @@ class ArenaScene extends Phaser.Scene {
     this.add.image(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, "coastal-fortress")
       .setDisplaySize(ARENA_WIDTH, ARENA_HEIGHT);
 
-    this.fighters = ([0, 1] as const).map((index) => ({
-      index,
-      shadow: this.add.ellipse(START_POSITIONS[index], 361, 90, 15, 0x120e0c, 0.65),
-      body: this.add.sprite(START_POSITIONS[index], 361, index === 0 ? "cinder" : "rime").setOrigin(0.5, 180 / 192),
-      marker: this.add.rectangle(START_POSITIONS[index], 369, 38, 6, FIGHTER_COLORS[index]),
-    }));
+    this.fighters = ([0, 1] as const).map((index) => {
+      const x = START_POSITIONS[index];
+      const hero = index === 0 ? "cinder" : "rime";
+      const shadow = this.add.ellipse(x, 361, 90, 15, 0x120e0c, 0.65);
+      const addPose = () => this.add.sprite(x, 361, hero, 0)
+        .setOrigin(0.5, FIGHTER_FOOT_Y / FIGHTER_FRAME_SIZE);
+      return {
+        index,
+        shadow,
+        previousPose: addPose().setAlpha(0),
+        body: addPose(),
+        motion: new FighterMotion(),
+        poseChangedAt: -Infinity,
+        marker: this.add.rectangle(x, 369, 38, 6, FIGHTER_COLORS[index]),
+      };
+    });
   }
 
   update(time: number) {
@@ -86,6 +103,10 @@ class ArenaScene extends Phaser.Scene {
     if (matchId !== this.matchId) {
       this.matchId = matchId;
       this.matchPlayers = players;
+      for (const fighter of this.fighters) {
+        fighter.motion = new FighterMotion();
+        fighter.poseChangedAt = -Infinity;
+      }
       this.tick = -1;
       this.from = this.to = this.positions = START_POSITIONS;
     }
@@ -98,21 +119,44 @@ class ArenaScene extends Phaser.Scene {
     }
 
     const progress = Phaser.Math.Clamp((time - this.receivedAt) / SNAPSHOT_INTERVAL_MS, 0, 1);
+    const previousPositions = this.positions;
     this.positions = [
       Phaser.Math.Linear(this.from[0], this.to[0], progress),
       Phaser.Math.Linear(this.from[1], this.to[1], progress),
     ];
-    this.fighters.forEach(({ body, marker, shadow, index }) => {
+    this.fighters.forEach((fighter) => {
+      const { body, previousPose, marker, shadow, index, motion } = fighter;
       const state = snapshot?.matchId === matchId ? this.playback.fighter(index, time) : undefined;
       const choice = (matchId ? this.matchPlayers : players).find((player) => player.seat === index + 1)?.characterId;
       const hero = (choice ?? (index === 0 ? "fighter-a" : "fighter-b")) === "fighter-a" ? "cinder" : "rime";
-      const moving = !!activeMatchId && progress < 1 && this.from[index] !== this.to[index];
-      const attackFrames = { ready: moving ? Math.floor(time / 100) % 2 : 0, windup: 2, active: 3, recovery: 4 };
       const down = state?.health === 0;
-      const phase = activeMatchId || state?.phase === "active" ? state?.phase ?? "ready" : "ready";
-      const frame = down && !state?.hit ? 5 : attackFrames[phase];
-      body.setTexture(hero, frame).setFlipX((state?.facing ?? (index === 0 ? 1 : -1)) < 0);
-      body.x = marker.x = shadow.x = this.positions[index];
+      const phase = state?.phase ?? "ready";
+      const distance = Math.abs(this.positions[index] - previousPositions[index]);
+      const moving = this.from[index] !== this.to[index] && time - this.receivedAt < SNAPSHOT_INTERVAL_MS * 2;
+      const action = down && !state?.hit ? "knockout"
+        : phase === "active" ? phase
+        : !activeMatchId && resultMatchId ? "hold"
+        : activeMatchId && phase !== "ready" ? phase
+        : activeMatchId && moving ? "walk" : "ready";
+      const pose = motion.sample(time, action, distance);
+      const facing = state?.facing ?? (index === 0 ? 1 : -1);
+      const flip = facing < 0;
+      const canBlend = !!activeMatchId && action !== "active" && !state?.hit && !down &&
+        body.texture.key === hero && body.flipX === flip;
+      if (body.texture.key !== hero || Number(body.frame.name) !== pose.frame) {
+        previousPose.setTexture(body.texture.key, body.frame.name);
+        body.setTexture(hero, pose.frame);
+        fighter.poseChangedAt = canBlend ? time : -Infinity;
+      }
+
+      const blend = canBlend ? Math.min((time - fighter.poseChangedAt) / POSE_BLEND_MS, 1) : 1;
+      body.setAlpha(blend);
+      previousPose.setAlpha(1 - blend);
+      for (const sprite of [body, previousPose]) {
+        sprite.x = this.positions[index];
+        sprite.setFlipX(flip).setScale(1, pose.scaleY).setAngle(pose.angle * facing);
+      }
+      marker.x = shadow.x = this.positions[index];
       if (state?.hit) body.setTint(0xfff0cc).setTintMode(Phaser.TintModes.FILL);
       else body.clearTint();
       marker.setFillStyle(down ? 0x687180 : FIGHTER_COLORS[index]);

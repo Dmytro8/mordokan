@@ -14,7 +14,7 @@ The Coastal Fortress is a side-view arena with a stone arch, a stormy coastline 
 
 ## Heroes and poses
 
-Cinder wears weathered copper plate, burgundy leather and a crested helmet. Rime wears charcoal armor, a teal hood and a steel visor. Both use original 3D-style rendered artwork, with the lobby portrait cropped from the guard pose. Their stats are identical. Each sheet contains six 192 × 192 frames. The guard pose is static. Walking alternates guard and step. Punches show windup, extension and recovery. A hit flashes the fighter and knockout displays a grounded pose. Horizontal mirroring follows the fighter’s facing direction.
+Cinder wears weathered copper plate, burgundy leather and a crested helmet. Rime wears charcoal armor, a teal hood and a steel visor. Both use original 3D-style rendered artwork, with the lobby portrait cropped from the guard pose. Their stats are identical. Each sheet contains fifteen 192 × 192 frames. In guard, fighters breathe and shift their weight around the point where their feet meet the floor. Walking cycles through six guarded steps, with footwork advancing as the fighter covers distance. Punches pass through three additional poses as the arm draws back, extends and retracts. During combat, adjacent poses blend briefly. A hit flashes the fighter and knockout displays a grounded pose. Horizontal mirroring follows the fighter’s facing direction.
 
 ## Movement and attacks
 
@@ -31,5 +31,5 @@ Each player can request a rematch. The UI shows the opponent’s readiness and t
 ## Developer spec review
 
 - The current client keeps the finished match’s hero art when someone changes their lobby choice. A client opening or reloading the result reconstructs fighter art from the current lobby because the result payload carries health and outcome without the original roster.
-- Guard and walk use a static pose and a two-frame cycle respectively. The artwork reads as 3D while playback uses flat sprite frames.
+- The animation uses 2D sprite frames and pivoted transforms. The lobby and active match show subtle breathing, and a finished match settles into a fixed pose.
 - The browser tests sample seat-marker colors to check position. A swapped or duplicated fighter texture could still pass that check. The next visual regression should verify the sprite artwork itself with both players choosing the same hero.

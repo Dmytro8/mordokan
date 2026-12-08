@@ -16,12 +16,14 @@ Loop idle or step while ready, choosing step from movement between accepted snap
 
 ## Cinematic assets
 
-Phaser renders a 1440 × 780 WebP plate for the Coastal Fortress. Each fighter uses an alpha WebP atlas with six 192 × 192 cells in a single row. The frame order is guard, step, windup, extension, recovery and knockout. Each cell has the same foot baseline at y = 180. The portraits are upper-body crops of the corresponding guard poses. The renderer uses filtered textures, contact shadows and the existing hit flash. Combat poses remain discrete, with the server deciding all game actions and timing.
+Phaser renders a 1440 × 780 WebP plate for the Coastal Fortress. Each fighter uses an alpha WebP atlas with fifteen 192 × 192 cells in a single row. Cells 0–5 hold the original guard, step, windup, extension, recovery and knockout poses. Cells 6–11 follow the left and right foot through contact, weight transfer and passing. Cells 12–14 show the intermediate draw-back, extension and retraction poses. Each cell has the same foot baseline at y = 180. The portraits are upper-body crops of the corresponding guard poses. The renderer uses filtered textures, contact shadows and the existing hit flash. The renderer blends adjacent poses over 26 ms during combat. Idle breathing scales and tilts around the foot anchor. The walk cycle advances with interpolated distance and the punch poses advance with the existing server-driven phases.
 
 The built-in image generator produced the source images with these directions:
 
 - Coastal Fortress. A cinematic, low side view of a storm-lit coastal courtyard at dusk, with a large stone arch, ocean mist, torchlight at the edges and a clear, level stone fighting floor.
 - Cinder. Six isolated right-facing poses of the same original fighter in weathered bronze armor and burgundy leather, wearing a flame-crested helmet.
 - Rime. Six isolated right-facing poses of the same original fighter in charcoal armor and an ice-teal hood, wearing a narrow steel visor.
+
+For the motion atlases, the built-in generator used each original atlas as the costume and camera reference. It produced a 3 × 3 sheet with two rows of guarded walking poses and one row of punch transitions.
 
 The exports live in [the arena artwork folder](../packages/client/public/arenas) and [the fighter artwork folder](../packages/client/public/heroes).
