@@ -89,7 +89,7 @@ lobbyTest("gracz na miejscu 2 widzi potwierdzenie, gdy ktoś przejmuje zwolnione
   }
 });
 
-lobbyTest("spóźniona wiadomość o odliczaniu nie włącza ponownie anulowania", async ({ players: { host, guest } }) => {
+lobbyTest("serwer rozstrzyga anulowanie przy spóźnionej wiadomości o odliczaniu", async ({ players: { host, guest } }) => {
   let releaseCountdown: (() => void) | undefined;
   let releaseFight: (() => void) | undefined;
   await guest.routeWebSocket(/\/api\/rooms\//, (socket) => {
@@ -113,7 +113,8 @@ lobbyTest("spóźniona wiadomość o odliczaniu nie włącza ponownie anulowania
   await expect.poll(() => Boolean(releaseCountdown && releaseFight)).toBe(true);
   releaseCountdown?.();
   await expect(guest.getByText("Rozpoczynanie pojedynku…")).toBeVisible();
-  await expect(guest.getByRole("button", { name: "Cofnij gotowość" })).toBeDisabled();
+  await expect(guest.getByRole("button", { name: "Cofnij gotowość" })).toBeEnabled();
+  await guest.getByRole("button", { name: "Cofnij gotowość" }).click();
   releaseFight?.();
   await expect(guest.getByText("Prototypowa walka trwa.")).toBeVisible();
 });

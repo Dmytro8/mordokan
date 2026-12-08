@@ -30,7 +30,8 @@ export function LobbyReady({ lobby, onSetReady, onEndMatch }: Props) {
     ? phase.startsAt + clockOffset
     : undefined;
   const seconds = useRemainingSeconds(until);
-  const countdownLocked = phase.kind === "countdown" && (seconds === undefined || seconds === 0);
+  const countdownLocked = phase.kind === "countdown" && !self?.ready &&
+    (seconds === undefined || seconds === 0);
 
   if (phase.kind === "fighting") {
     return (
@@ -48,7 +49,7 @@ export function LobbyReady({ lobby, onSetReady, onEndMatch }: Props) {
         disabled={!self?.characterId || countdownLocked}
         aria-pressed={self?.ready ?? false}
         onClick={() => {
-          if (until === undefined || performance.now() < until) onSetReady(!self?.ready);
+          if (self?.ready || until === undefined || performance.now() < until) onSetReady(!self?.ready);
         }}
       >
         {self?.ready
