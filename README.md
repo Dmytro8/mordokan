@@ -28,6 +28,16 @@ pnpm exec playwright install chromium
 pnpm test:e2e
 ```
 
+## Code quality and CI
+
+Run `pnpm lint` for JavaScript, TypeScript, and React Hooks checks. The [coding standards](CODING_STANDARDS.md) describe the client, server, and shared package conventions. GitHub Actions runs lint, the build and TypeScript checks, Vitest, and Playwright on pull requests and pushes to `main`.
+
+## Cloudflare pull request previews
+
+The [preview workflow](.github/workflows/cloudflare-preview.yml) creates a Cloudflare Worker Preview named `pr-<number>` for each pull request from this repository. New pushes update the same URL. Open the **Deploy PR Preview** job summary for the link and use it in two separate browser profiles to test an invitation. Each preview has its own `ROOMS` Durable Object storage. [Cloudflare Worker Preview isolation](https://developers.cloudflare.com/workers/previews/resources/).
+
+Create a GitHub environment named `cloudflare-preview` under **Settings → Environments**. Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as environment secrets. Scope the token to the target account using Cloudflare’s **Edit Cloudflare Workers** template, and set up that account’s `workers.dev` subdomain. Fork pull requests still run the CI checks. [Cloudflare GitHub Actions setup](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/).
+
 ## Pakiety
 
 - `packages/client` — React i Vite dla lobby, Phaser dla areny.
