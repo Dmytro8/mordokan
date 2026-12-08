@@ -122,6 +122,8 @@ function watchArena(page: Page) {
 lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", async ({
   players: { host, guest },
 }) => {
+  // This scenario includes three countdowns, two reloads, and screenshots in both contexts.
+  test.setTimeout(45_000);
   const hostState = watchArena(host);
   const guestState = watchArena(guest);
   await Promise.all([host.reload(), guest.reload()]);
