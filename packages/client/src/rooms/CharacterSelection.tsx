@@ -1,8 +1,8 @@
 import { CHARACTERS, type CharacterId, type LobbyPlayer } from "@mordokan/shared";
 
 const characterLabels: Record<CharacterId, string> = {
-  "fighter-a": "Postać A",
-  "fighter-b": "Postać B",
+  "fighter-a": "Cinder",
+  "fighter-b": "Rime",
 };
 
 type Props = {
@@ -17,18 +17,21 @@ export function CharacterSelection({ seat, players, onSelect, locked }: Props) {
   const opponent = players.find((player) => player.seat !== seat);
 
   return (
-    <fieldset disabled={locked}>
+    <fieldset className="hero-select" disabled={locked}>
       <legend>Wybierz postać</legend>
-      {CHARACTERS.map((character) => (
-        <button
-          key={character}
-          type="button"
-          aria-pressed={ownChoice === character}
-          onClick={() => onSelect(character)}
-        >
-          {characterLabels[character]}
-        </button>
-      ))}
+      <div className="hero-cards">
+        {CHARACTERS.map((character) => (
+          <button
+            key={character}
+            type="button"
+            aria-pressed={ownChoice === character}
+            onClick={() => onSelect(character)}
+          >
+            <img alt="" src={`/heroes/${characterLabels[character].toLowerCase()}-cinematic-portrait.webp`} />
+            <strong>{characterLabels[character]}</strong>
+          </button>
+        ))}
+      </div>
       <p role="status">
         {!opponent
           ? "Czekasz na drugiego gracza."

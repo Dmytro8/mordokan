@@ -1,6 +1,7 @@
 import { MAX_HEALTH, type ArenaSnapshot, type AttackPhase, type Facing } from "@mordokan/shared";
 
 const CUE_GAP_MS = 40;
+export const PUNCH_CUE_MS = 100;
 
 class CueQueue<T> {
   private readonly pending: T[] = [];
@@ -27,7 +28,7 @@ class CueQueue<T> {
 }
 
 function fighterCues() {
-  return { punches: new CueQueue<Facing>(100), hits: new CueQueue<number>(180) };
+  return { punches: new CueQueue<Facing>(PUNCH_CUE_MS), hits: new CueQueue<number>(180) };
 }
 
 export class ArenaPlayback {
