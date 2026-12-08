@@ -103,12 +103,12 @@ export class FightRoom extends DurableObject<Env> {
     return result;
   }
 
-  async hasSession(token: string): Promise<boolean> {
+  async sessionInfo(token: string): Promise<{ connectionId: string | null } | null> {
     const hash = await tokenHash(token);
     this.clearExpired(Date.now());
-    const valid = this.activeSeat(hash) !== undefined;
+    const seat = this.activeSeat(hash);
     await this.scheduleCleanup();
-    return valid;
+    return seat ? { connectionId: seat.connection_id } : null;
   }
 
   async leaveRoom(token: string): Promise<void> {
@@ -148,6 +148,7 @@ export class FightRoom extends DurableObject<Env> {
     const params = new URL(request.url).searchParams;
     const connectionId = params.get("connection");
     const mode = params.get("mode");
+    const previousConnection = params.get("previous");
     if (!connectionId || !CONNECTION_ID_PATTERN.test(connectionId) ||
         (mode !== "takeover" && mode !== "resume")) {
       return new Response("Invalid connection attempt", { status: 400 });
@@ -161,7 +162,10 @@ export class FightRoom extends DurableObject<Env> {
       return new Response("Session expired or invalid", { status: 401 });
     }
 
-    if (mode === "resume" && seat.connection_id !== null && seat.connection_id !== connectionId) {
+    const replaced = seat.connection_id !== null && seat.connection_id !== connectionId;
+    if ((mode === "resume" && replaced) ||
+        (mode === "takeover" && previousConnection !== null && replaced &&
+          previousConnection !== seat.connection_id)) {
       // Browsers cannot read the HTTP response status of a failed WebSocket upgrade.
       const { 0: client, 1: server } = new WebSocketPair();
       server.accept();
