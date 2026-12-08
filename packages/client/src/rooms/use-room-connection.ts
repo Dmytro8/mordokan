@@ -46,6 +46,7 @@ export function useRoomConnection(roomId: string | null) {
     socketUrl.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     socketUrl.searchParams.set("connection", crypto.randomUUID());
     let firstUpgrade = true;
+    let previousConnection: string | undefined;
     let socket: WebSocket | undefined;
     let retryTimer: number | undefined;
     let handshakeTimer: number | undefined;
@@ -83,9 +84,11 @@ export function useRoomConnection(roomId: string | null) {
           return;
         }
 
+        previousConnection ??= response.headers.get("X-Room-Connection") ?? "none";
+        if (firstUpgrade) socketUrl.searchParams.set("previous", previousConnection);
+        else socketUrl.searchParams.delete("previous");
         socketUrl.searchParams.set("mode", firstUpgrade ? "takeover" : "resume");
         const current = new WebSocket(socketUrl);
-        firstUpgrade = false;
         socket = current;
         handshakeTimer = window.setTimeout(() => current.close(), CONNECT_TIMEOUT_MS);
 
@@ -112,6 +115,7 @@ export function useRoomConnection(roomId: string | null) {
           if (message.joinedSeat !== undefined && message.joinedSeat !== message.seat) {
             opponentArrival = message.joinedSeat;
           }
+          firstUpgrade = false;
           window.clearTimeout(handshakeTimer);
           wasConnected = true;
           retryUntil = undefined;
