@@ -35,8 +35,9 @@ function joinRoom(path: string, inviteToken: string, cookie?: string) {
   return request(path + "/join", { method: "POST", headers, body: JSON.stringify({ inviteToken }) });
 }
 
-async function connect(path: string, cookie: string, connection = crypto.randomUUID(), mode = "takeover") {
+async function connect(path: string, cookie: string, connection = crypto.randomUUID(), mode = "takeover", previous?: string) {
   const params = new URLSearchParams({ connection, mode });
+  if (previous !== undefined) params.set("previous", previous);
   const reply = await request(`${path}?${params}`, { headers: { Cookie: cookie, Upgrade: "websocket" } });
   expect(reply.status).toBe(101);
   const socket = reply.webSocket;
@@ -127,6 +128,27 @@ it("restores a knockout saved by the combat branch as an official result", async
   });
   await expect.poll(() => replacement.arena).toEqual(knockout);
 }, 15000);
+
+it("retries an unacknowledged takeover without displacing a newer tab", async () => {
+  const { path, hostCookie } = await createRoom();
+  const original = await connect(path, hostCookie);
+  await original.waitFor((state) => state.playerCount === 1);
+  const session = await request(path + "/session", { headers: { Cookie: hostCookie } });
+  const previous = session.headers.get("X-Room-Connection");
+  expect(previous).toBe(original.connection);
+  if (!previous) throw new Error("Missing session owner");
+
+  const attempt = crypto.randomUUID();
+  const recovered = await connect(path, hostCookie, attempt, "takeover", previous);
+  await recovered.waitFor((state) => state.playerCount === 1);
+  const retry = await connect(path, hostCookie, attempt, "takeover", previous);
+  await retry.waitFor((state) => state.playerCount === 1);
+  const newer = await connect(path, hostCookie);
+  await newer.waitFor((state) => state.playerCount === 1);
+  const stale = await connect(path, hostCookie, attempt, "takeover", previous);
+  await expect.poll(() => stale.socket.readyState).toBe(WebSocket.READY_STATE_CLOSED);
+  expect(newer.socket.readyState).toBe(WebSocket.READY_STATE_OPEN);
+});
 
 it("validates the invitation, preserves an existing session and rejects a third player", async () => {
   const { path, inviteToken, hostCookie } = await createRoom();
