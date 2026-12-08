@@ -41,7 +41,8 @@ jobs:
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in the cloudflare-preview environment}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in the cloudflare-preview environment}"
-          preview_json=$(pnpm --filter @mordokan/server exec wrangler preview --name "$PREVIEW_NAME" --ignore-base-config --json)
+          # Wrangler prints asset-upload progress before its JSON response.
+          preview_json=$(pnpm --filter @mordokan/server exec wrangler preview --name "$PREVIEW_NAME" --ignore-base-config --json | sed -n '/^{/,$p')
           preview_url=$(jq -er '.preview.urls[0] | select(type == "string" and startswith("https://"))' <<< "$preview_json")
           printf 'url=%s\n' "$preview_url" >> "$GITHUB_OUTPUT"
           printf '[Open the Cloudflare preview](%s)\n' "$preview_url" >> "$GITHUB_STEP_SUMMARY"
