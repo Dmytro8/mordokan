@@ -4,3 +4,7 @@ dist/
 .env.*
 !.env.example
 .DS_Store
+.wrangler/
+worker-configuration.d.ts
+.dev.vars
+.dev.vars.*

@@ -1,0 +1,298 @@
+import { DurableObject } from "cloudflare:workers";
+import { EMPTY_ROOM_MS, MAX_PLAYERS, RESERVATION_MS, SESSION_ENDED, SESSION_REPLACED, type LobbyState } from "@mordokan/shared";
+import { newToken, readSession, tokenHash } from "./session-credentials.js";
+
+const HOST_SEAT = 1;
+const SOCKET_CHECK_MS = 60_000;
+const CONNECTION_ID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+type Seat = {
+  seat: number;
+  session_hash: string;
+  reserved_until: number | null;
+  connection_id: string | null;
+};
+type JoinResult = { kind: "joined"; sessionToken: string } | { kind: "invalid" } | { kind: "full" };
+
+export class FightRoom extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS room (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        invite_hash TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS seats (
+        seat INTEGER PRIMARY KEY CHECK (seat IN (1, 2)),
+        session_hash TEXT NOT NULL UNIQUE,
+        reserved_until INTEGER,
+        connection_id TEXT
+      );
+    `);
+
+    const columns = ctx.storage.sql.exec<{ name: string }>("PRAGMA table_info(seats)").toArray();
+    if (!columns.some(({ name }) => name === "connection_id")) {
+      ctx.storage.sql.exec("ALTER TABLE seats ADD COLUMN connection_id TEXT");
+    }
+    if (this.reserveDisconnectedSeats(Date.now())) {
+      ctx.blockConcurrencyWhile(() => this.scheduleCleanup());
+    }
+  }
+
+  async createRoom() {
+    const inviteToken = newToken();
+    const sessionToken = newToken();
+    const [inviteHash, sessionHash] = await Promise.all([
+      tokenHash(inviteToken),
+      tokenHash(sessionToken),
+    ]);
+    const now = Date.now();
+
+    this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      sql.exec("INSERT INTO room (id, invite_hash, created_at) VALUES (1, ?, ?)", inviteHash, now);
+      sql.exec(
+        "INSERT INTO seats (seat, session_hash, reserved_until) VALUES (?, ?, ?)",
+        HOST_SEAT,
+        sessionHash,
+        now + RESERVATION_MS,
+      );
+    });
+
+    await this.scheduleCleanup();
+    return { inviteToken, sessionToken };
+  }
+
+  async joinRoom(inviteToken: string, existingSession?: string): Promise<JoinResult> {
+    const sessionToken = newToken();
+    const [inviteHash, sessionHash, existingHash] = await Promise.all([
+      tokenHash(inviteToken),
+      tokenHash(sessionToken),
+      existingSession && tokenHash(existingSession),
+    ]);
+
+    const now = Date.now();
+    this.clearExpired(now);
+    const result = this.ctx.storage.transactionSync<JoinResult>(() => {
+      const sql = this.ctx.storage.sql;
+      const room = sql.exec("SELECT id FROM room WHERE invite_hash = ?", inviteHash).toArray()[0];
+      if (!room) return { kind: "invalid" };
+
+      const seats = sql.exec<Seat>("SELECT * FROM seats").toArray();
+      if (existingSession && seats.some((seat) => seat.session_hash === existingHash)) {
+        return { kind: "joined", sessionToken: existingSession };
+      }
+
+      const openSeat = [MAX_PLAYERS, HOST_SEAT].find((number) => !seats.some((seat) => seat.seat === number));
+      if (openSeat === undefined) return { kind: "full" };
+
+      sql.exec(
+        "INSERT INTO seats (seat, session_hash, reserved_until) VALUES (?, ?, ?)",
+        openSeat,
+        sessionHash,
+        now + RESERVATION_MS,
+      );
+
+      sql.exec("UPDATE room SET expires_at = NULL WHERE id = 1 AND expires_at IS NOT NULL");
+      return { kind: "joined", sessionToken };
+    });
+    await this.scheduleCleanup();
+    return result;
+  }
+
+  async sessionInfo(token: string): Promise<{ connectionId: string | null } | null> {
+    const hash = await tokenHash(token);
+    this.clearExpired(Date.now());
+    const seat = this.activeSeat(hash);
+    await this.scheduleCleanup();
+    return seat ? { connectionId: seat.connection_id } : null;
+  }
+
+  async leaveRoom(token: string): Promise<void> {
+    const hash = await tokenHash(token);
+    const now = Date.now();
+    this.clearExpired(now);
+
+    const seat = this.activeSeat(hash);
+    if (seat) {
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec("DELETE FROM seats WHERE session_hash = ?", hash);
+        this.expireIfEmpty(now);
+      });
+
+      for (const socket of this.openSockets(`seat:${seat.seat}`)) {
+        socket.serializeAttachment(null);
+        socket.close(SESSION_ENDED, "Session ended");
+      }
+      this.broadcastLobby();
+    }
+
+    await this.scheduleCleanup();
+  }
+
+  private activeSeat(sessionHash: string): Seat | undefined {
+    return this.ctx.storage.sql.exec<Seat>(
+      "SELECT * FROM seats WHERE session_hash = ? AND (reserved_until IS NULL OR reserved_until > ?)",
+      sessionHash,
+      Date.now(),
+    ).toArray()[0];
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const sessionToken = readSession(request);
+    if (!sessionToken) return new Response("Session required", { status: 401 });
+
+    const params = new URL(request.url).searchParams;
+    const connectionId = params.get("connection");
+    const mode = params.get("mode");
+    const previousConnection = params.get("previous");
+    if (!connectionId || !CONNECTION_ID_PATTERN.test(connectionId) ||
+        (mode !== "takeover" && mode !== "resume")) {
+      return new Response("Invalid connection attempt", { status: 400 });
+    }
+
+    const sessionHash = await tokenHash(sessionToken);
+    this.clearExpired(Date.now());
+    const seat = this.activeSeat(sessionHash);
+    if (!seat) {
+      await this.scheduleCleanup();
+      return new Response("Session expired or invalid", { status: 401 });
+    }
+
+    const replaced = seat.connection_id !== null && seat.connection_id !== connectionId;
+    if ((mode === "resume" && replaced) ||
+        (mode === "takeover" && previousConnection !== null && replaced &&
+          previousConnection !== seat.connection_id)) {
+      // Browsers cannot read the HTTP response status of a failed WebSocket upgrade.
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.close(SESSION_REPLACED, "Session opened in another tab");
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    const tag = `seat:${seat.seat}`;
+    const previousSockets = this.openSockets(tag);
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server, [tag]);
+    server.serializeAttachment(sessionHash);
+    this.ctx.storage.sql.exec(
+      "UPDATE seats SET reserved_until = NULL, connection_id = ? WHERE session_hash = ?",
+      connectionId,
+      sessionHash,
+    );
+
+    for (const previous of previousSockets) {
+      previous.serializeAttachment(null);
+      previous.close(SESSION_REPLACED, "Session opened in another tab");
+    }
+
+    this.broadcastLobby();
+    await this.scheduleCleanup();
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override async webSocketClose(socket: WebSocket) {
+    const sessionHash = socket.deserializeAttachment();
+    if (typeof sessionHash !== "string") return;
+
+    const [tag] = this.ctx.getTags(socket);
+    if (!this.openSockets(tag).some((other) => other !== socket)) {
+      this.ctx.storage.sql.exec(
+        "UPDATE seats SET reserved_until = ? WHERE session_hash = ? AND reserved_until IS NULL",
+        Date.now() + RESERVATION_MS,
+        sessionHash,
+      );
+    }
+    this.broadcastLobby(socket);
+    await this.scheduleCleanup();
+  }
+
+  override async webSocketError(socket: WebSocket) {
+    socket.close(1011, "Connection error");
+    await this.webSocketClose(socket);
+  }
+
+  override async alarm() {
+    const now = Date.now();
+    this.reserveDisconnectedSeats(now);
+    this.clearExpired(now);
+    await this.scheduleCleanup();
+  }
+
+  private reserveDisconnectedSeats(now: number): boolean {
+    const sql = this.ctx.storage.sql;
+    const connected = sql.exec<Seat>("SELECT * FROM seats WHERE reserved_until IS NULL").toArray();
+    const disconnected = connected.filter(({ seat }) => this.openSockets(`seat:${seat}`).length === 0);
+    for (const { seat } of disconnected) {
+      sql.exec("UPDATE seats SET reserved_until = ? WHERE seat = ?", now + RESERVATION_MS, seat);
+    }
+    return disconnected.length > 0;
+  }
+
+  private clearExpired(now: number) {
+    this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const latest = sql.exec<{ deadline: number | null }>(
+        "SELECT MAX(reserved_until) AS deadline FROM seats WHERE reserved_until <= ?",
+        now,
+      ).one().deadline;
+      if (latest !== null) {
+        sql.exec("DELETE FROM seats WHERE reserved_until <= ?", now);
+        this.expireIfEmpty(latest);
+      }
+      sql.exec("DELETE FROM room WHERE expires_at <= ?", now);
+    });
+  }
+
+  private expireIfEmpty(emptySince: number) {
+    this.ctx.storage.sql.exec(
+      `UPDATE room SET expires_at = ?
+       WHERE id = 1 AND expires_at IS NULL AND NOT EXISTS (SELECT 1 FROM seats)`,
+      emptySince + EMPTY_ROOM_MS,
+    );
+  }
+
+  private async scheduleCleanup() {
+    const scheduled = await this.ctx.storage.getAlarm();
+    const sql = this.ctx.storage.sql;
+    const deadline = sql.exec<{ deadline: number | null }>(`
+      SELECT MIN(deadline) AS deadline FROM (
+        SELECT expires_at AS deadline FROM room
+        UNION ALL
+        SELECT reserved_until FROM seats
+      )
+    `).one().deadline;
+
+    // Keep an alarm while sockets are connected so even an unattended room can recover after a reset.
+    const connected = sql.exec("SELECT seat FROM seats WHERE reserved_until IS NULL LIMIT 1").toArray().length > 0;
+    const now = Date.now();
+    let next = deadline;
+    if (connected) {
+      const checkAt = scheduled !== null && scheduled > now
+        ? Math.min(scheduled, now + SOCKET_CHECK_MS)
+        : now + SOCKET_CHECK_MS;
+      next = next === null ? checkAt : Math.min(next, checkAt);
+    }
+
+    if (next === scheduled) return;
+    if (next === null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(next);
+  }
+
+  private openSockets(tag?: string) {
+    return this.ctx.getWebSockets(tag).filter((socket) => socket.readyState === WebSocket.READY_STATE_OPEN);
+  }
+
+  private broadcastLobby(exclude?: WebSocket) {
+    const sockets = this.openSockets().filter((socket) => socket !== exclude);
+    for (const socket of sockets) {
+      const [tag] = this.ctx.getTags(socket);
+      const seat = Number(tag.slice("seat:".length));
+      const state: LobbyState = { type: "lobby", playerCount: sockets.length, seat };
+      socket.send(JSON.stringify(state));
+    }
+  }
+}
