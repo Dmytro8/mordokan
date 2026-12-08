@@ -1,15 +1,18 @@
 import {
   ARENA_WIDTH,
   FIGHTER_WIDTH,
+  MATCH_DURATION_TICKS,
   START_POSITIONS,
   type ArenaCommand,
   type ArenaSeat,
   type ArenaSnapshot,
   type AttackCommand,
+  type MatchResult,
   type MoveCommand,
   type MovementDirection,
 } from "@mordokan/shared";
 import { ArenaCombat } from "./arena-combat.js";
+import { resolveMatchResult } from "./match-result.js";
 
 const MOVEMENT_PER_TICK = 8;
 const INPUT_LIFETIME_TICKS = 9;
@@ -23,15 +26,16 @@ export class ArenaSimulation {
   private readonly sequences: Record<ArenaSeat, number> = { 1: 0, 2: 0 };
   private positions: ArenaSnapshot["positions"] = START_POSITIONS;
   private tick = 0;
+  private matchResult: MatchResult | null = null;
 
   constructor(readonly matchId: string) {}
 
-  get knockedOut() {
-    return this.combat.knockedOut;
+  get result() {
+    return this.matchResult;
   }
 
   private acceptInput(seat: ArenaSeat, { matchId, sequence }: ArenaCommand) {
-    if (this.knockedOut || matchId !== this.matchId ||
+    if (this.matchResult || matchId !== this.matchId ||
         !Number.isSafeInteger(sequence) || sequence <= this.sequences[seat]) return false;
     this.sequences[seat] = sequence;
     return true;
@@ -64,7 +68,7 @@ export class ArenaSimulation {
   }
 
   step() {
-    if (this.knockedOut) return this.tick;
+    if (this.matchResult) return this.tick;
     const nextTick = this.tick + 1;
     const [left, right] = this.positions;
     let nextLeft = moveWithinArena(left, this.displacement(1, nextTick));
@@ -82,6 +86,12 @@ export class ArenaSimulation {
     this.positions = [nextLeft, nextRight];
     this.tick = nextTick;
     this.combat.resolveHits(this.positions, this.tick);
+    const remainingTicks = MATCH_DURATION_TICKS - this.tick;
+    if (this.combat.knockedOut || remainingTicks === 0) {
+      const [leftFighter, rightFighter] = this.combat.snapshot(this.tick);
+      const outcome = resolveMatchResult({ 1: leftFighter.health, 2: rightFighter.health }, remainingTicks);
+      if (outcome) this.matchResult = { matchId: this.matchId, ...outcome };
+    }
     return this.tick;
   }
 

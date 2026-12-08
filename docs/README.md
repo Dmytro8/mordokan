@@ -4,7 +4,7 @@ Celem najbliższych etapów jest grywalny pojedynek 1 na 1 przez link do prywatn
 
 ## Domknięcie `feature/lobby-ready`
 
-Bieżący branch obejmuje wejście przez zaproszenie, sesje graczy, wybór postaci, gotowość, wspólne odliczanie i przepływ rewanżu. Arena pokazuje dwie statyczne postacie, a koniec walki wywołuje przycisk testowy.
+Gałąź `feature/lobby-ready` obejmuje wejście przez zaproszenie, sesje graczy, wybór postaci, gotowość, wspólne odliczanie i przepływ rewanżu. Arena na tym etapie pokazuje dwie statyczne postacie, a koniec walki wywołuje przycisk testowy.
 
 - [ ] Uruchomić `pnpm test`, `pnpm test:e2e` i `pnpm build` dla wersji brancha przeznaczonej do wdrożenia.
 - [ ] Na wdrożonej wersji sprawdzić w dwóch oddzielnych profilach utworzenie pokoju, automatyczne wejście z linku, wybór postaci, start i anulowanie odliczania, testowe zakończenie walki i rewanż.

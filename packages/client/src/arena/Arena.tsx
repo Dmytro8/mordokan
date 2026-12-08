@@ -3,6 +3,7 @@ import {
   ARENA_STEP_MS,
   ARENA_WIDTH,
   FIGHTER_WIDTH,
+  MATCH_DURATION_SECONDS,
   MAX_HEALTH,
   MOVEMENT_REFRESH_MS,
   START_POSITIONS,
@@ -18,12 +19,14 @@ import type { ArenaPlayback } from "./arena-playback";
 export type ArenaProps = {
   seat?: number;
   matchId?: string;
+  resultMatchId?: string;
   playback: ArenaPlayback;
   health?: readonly [number, number];
+  remainingSeconds?: number;
   sendArenaInput(command: ArenaCommand): void;
 };
 
-type ArenaView = Pick<ArenaProps, "seat" | "matchId">;
+type ArenaView = Pick<ArenaProps, "seat" | "matchId" | "resultMatchId">;
 type RenderedFighter = {
   index: 0 | 1;
   body: Phaser.GameObjects.Rectangle;
@@ -63,7 +66,8 @@ class ArenaScene extends Phaser.Scene {
   }
 
   update(time: number) {
-    const { matchId, seat } = this.readView();
+    const { matchId: activeMatchId, resultMatchId, seat } = this.readView();
+    const matchId = activeMatchId ?? resultMatchId;
     const snapshot = this.playback.snapshot;
     if (seat !== this.seat) {
       this.seat = seat;
@@ -93,7 +97,7 @@ class ArenaScene extends Phaser.Scene {
     this.fighters.forEach(({ body, fist, index }) => {
       const state = snapshot?.matchId === matchId ? this.playback.fighter(index, time) : undefined;
       const facing = state?.facing ?? (index === 0 ? 1 : -1);
-      const phase = state?.phase ?? "ready";
+      const phase = activeMatchId || state?.phase === "active" ? state?.phase ?? "ready" : "ready";
       const color = state?.hit ? 0xfff0cc : state?.health === 0 ? 0x687180 : FIGHTER_COLORS[index];
       const length = FIST_LENGTH_BY_PHASE[phase];
       body.x = this.positions[index];
@@ -102,7 +106,7 @@ class ArenaScene extends Phaser.Scene {
         .setPosition(body.x + facing * (FIGHTER_WIDTH / 2 + length / 2 - 2), 310)
         .setDisplaySize(length, 13)
         .setFillStyle(phase === "active" ? 0xffbc69 : color)
-        .setVisible(matchId !== undefined);
+        .setVisible(activeMatchId !== undefined || phase === "active");
     });
   }
 }
@@ -112,15 +116,18 @@ function movementDirection(keys: ReadonlySet<Arrow>): MovementDirection {
   return keys.has("ArrowLeft") ? -1 : 1;
 }
 
-export function Arena({ seat, matchId, playback, health = [MAX_HEALTH, MAX_HEALTH], sendArenaInput }: ArenaProps) {
+export function Arena({
+  seat, matchId, resultMatchId, playback, health = [MAX_HEALTH, MAX_HEALTH],
+  remainingSeconds = MATCH_DURATION_SECONDS, sendArenaInput,
+}: ArenaProps) {
   const parent = useRef<HTMLDivElement>(null);
   const keys = useRef(new Set<Arrow>());
   const sequence = useRef(0);
-  const view = useRef({ seat, matchId });
+  const view = useRef({ seat, matchId, resultMatchId });
 
   useLayoutEffect(() => {
-    view.current = { seat, matchId };
-  }, [seat, matchId]);
+    view.current = { seat, matchId, resultMatchId };
+  }, [seat, matchId, resultMatchId]);
 
   const sendDirection = useCallback((direction: MovementDirection) => {
     if (matchId) sendArenaInput({ type: "move", matchId, sequence: ++sequence.current, direction });
@@ -192,7 +199,12 @@ export function Arena({ seat, matchId, playback, health = [MAX_HEALTH, MAX_HEALT
 
   return (
     <div>
-      {matchId && <ArenaHealth health={health} />}
+      {matchId && (
+        <>
+          <p role="timer" aria-label="Czas rundy">{remainingSeconds} s</p>
+          <ArenaHealth health={health} />
+        </>
+      )}
       <div
         className="arena"
         ref={parent}

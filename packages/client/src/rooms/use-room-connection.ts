@@ -1,4 +1,4 @@
-import { RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
+import { ARENA_TICKS_PER_SECOND, MATCH_DURATION_TICKS, RESERVATION_MS, ROOMS_PATH, SESSION_ENDED, SESSION_REPLACED, type CharacterId, type ClientMessage, type LobbyState, type ServerMessage } from "@mordokan/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArenaPlayback } from "../arena/arena-playback";
 
@@ -9,12 +9,20 @@ type Connection =
 const RETRY_DELAY_MS = 1500;
 const CONNECT_TIMEOUT_MS = 5000;
 
+function secondsRemaining(tick: number) {
+  return Math.ceil((MATCH_DURATION_TICKS - tick) / ARENA_TICKS_PER_SECOND);
+}
+
 export function useRoomConnection(roomId: string | null) {
   const [connection, setConnection] = useState<Connection>({ kind: roomId ? "checking" : "idle" });
   const [connectionAttempt, setConnectionAttempt] = useState(0);
   const activeSocket = useRef<WebSocket | null>(null);
   const [arenaPlayback] = useState(() => new ArenaPlayback());
-  const [arenaHealth, setArenaHealth] = useState<{ matchId: string; values: readonly [number, number] }>();
+  const [arenaHud, setArenaHud] = useState<{
+    matchId: string;
+    health: readonly [number, number];
+    remainingSeconds: number;
+  }>();
 
   const sendCommand = useCallback((message: ClientMessage) => {
     const socket = activeSocket.current;
@@ -29,10 +37,6 @@ export function useRoomConnection(roomId: string | null) {
 
   function setReady(ready: boolean) {
     sendCommand({ type: "set-ready", ready });
-  }
-
-  function endMatch() {
-    sendCommand({ type: "end-match" });
   }
 
   function reconnect() {
@@ -99,15 +103,18 @@ export function useRoomConnection(roomId: string | null) {
         let clockOffset: number | undefined;
         let opponentArrival: number | undefined;
         let matchId: string | undefined;
+        let resultMatchId: string | undefined;
         current.onmessage = (event: MessageEvent<string>) => {
           if (controller.signal.aborted || socket !== current) return;
           const message: ServerMessage = JSON.parse(event.data);
           if (message.type === "arena") {
             const previous = arenaPlayback.snapshot;
-            if (message.matchId === matchId && arenaPlayback.accept(message)) {
+            if (message.matchId === (matchId ?? resultMatchId) && arenaPlayback.accept(message) && matchId) {
               const [left, right] = message.fighters;
-              if (left.health !== previous?.fighters[0].health || right.health !== previous?.fighters[1].health) {
-                setArenaHealth({ matchId: message.matchId, values: [left.health, right.health] });
+              const remainingSeconds = secondsRemaining(message.tick);
+              if (!previous || remainingSeconds !== secondsRemaining(previous.tick) ||
+                  left.health !== previous.fighters[0].health || right.health !== previous.fighters[1].health) {
+                setArenaHud({ matchId: message.matchId, health: [left.health, right.health], remainingSeconds });
               }
             }
             return;
@@ -121,9 +128,10 @@ export function useRoomConnection(roomId: string | null) {
             return;
           }
           if (message.type !== "lobby") return;
-          const nextMatchId = message.phase.kind === "fighting" ? message.phase.matchId : undefined;
-          if (matchId !== nextMatchId) arenaPlayback.reset();
-          matchId = nextMatchId;
+          const { phase } = message;
+          matchId = phase.kind === "fighting" ? phase.matchId : undefined;
+          resultMatchId = "result" in phase ? phase.result?.matchId : undefined;
+          if (arenaPlayback.snapshot?.matchId !== (matchId ?? resultMatchId)) arenaPlayback.reset();
           if (clockSentAt === undefined) {
             clockSentAt = performance.now();
             current.send(JSON.stringify({ type: "sync-clock" }));
@@ -180,11 +188,10 @@ export function useRoomConnection(roomId: string | null) {
   return {
     connection: roomId ? connection : { kind: "idle" } as const,
     arenaPlayback,
-    arenaHealth,
+    arenaHud,
     sendArenaInput: sendCommand,
     reconnect,
     selectCharacter,
     setReady,
-    endMatch,
   };
 }

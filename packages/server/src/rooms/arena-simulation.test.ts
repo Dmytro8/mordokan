@@ -119,6 +119,9 @@ it("consumes attack input once and freezes the whole simulation on a knockout", 
   }
 
   const final = arena.snapshot();
+  expect(arena.result).toEqual({
+    matchId: "match-1", reason: "knockout", winnerSeat: 1, health: { 1: 100, 2: 0 },
+  });
   expect(final.fighters.map(({ health }) => health)).toEqual([100, 0]);
   expect(final.fighters[1].lastHitTick).toBe(final.tick);
   arena.applyMovement(1, move(-1, 100));
@@ -127,4 +130,43 @@ it("consumes attack input once and freezes the whole simulation on a knockout", 
   expect(arena.snapshot()).toEqual(final);
   expect(new ArenaSimulation("match-2").snapshot().fighters.map(({ health, attackPhase }) => ({ health, attackPhase })))
     .toEqual([{ health: 100, attackPhase: "ready" }, { health: 100, attackPhase: "ready" }]);
+});
+
+it.each([
+  { earlyPunches: 0, trade: false, before: [100, 100], after: [100, 80], reason: "timeout", winnerSeat: 1 },
+  { earlyPunches: 4, trade: false, before: [100, 20], after: [100, 0], reason: "knockout", winnerSeat: 1 },
+  { earlyPunches: 4, trade: true, before: [20, 20], after: [0, 0], reason: "double-knockout", winnerSeat: null },
+])("resolves $reason after the hits on tick 1800", ({ earlyPunches, trade, before, after, reason, winnerSeat }) => {
+  const arena = new ArenaSimulation("match-1");
+  for (let sequence = 1; sequence <= 55; sequence++) {
+    arena.applyMovement(1, move(1, sequence));
+    arena.step();
+  }
+  function punch(sequence: number) {
+    arena.applyAttack(1, { type: "attack", matchId: "match-1", sequence: 56 + sequence });
+    if (trade) arena.applyAttack(2, { type: "attack", matchId: "match-1", sequence: 1 + sequence });
+  }
+  for (let strike = 0; strike < earlyPunches; strike++) {
+    punch(strike);
+    for (let step = 0; step < 15; step++) arena.step();
+  }
+  for (let tick = arena.snapshot().tick; tick < 1794; tick++) arena.step();
+  punch(earlyPunches);
+  for (let step = 0; step < 5; step++) arena.step();
+  expect(arena.snapshot().fighters.map(({ health }) => health)).toEqual(before);
+  expect(arena.result).toBeNull();
+
+  expect(arena.step()).toBe(1800);
+  expect(arena.result).toEqual({
+    matchId: "match-1", reason, winnerSeat, health: { 1: after[0], 2: after[1] },
+  });
+  expect(arena.step()).toBe(1800);
+});
+
+it("draws at the time limit if neither fighter has an advantage", () => {
+  const arena = new ArenaSimulation("match-1");
+  for (let tick = 0; tick < 1800; tick++) arena.step();
+  expect(arena.result).toEqual({
+    matchId: "match-1", reason: "timeout", winnerSeat: null, health: { 1: 100, 2: 100 },
+  });
 });

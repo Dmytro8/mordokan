@@ -13,12 +13,11 @@ vi.mock("./room-api", () => ({
 
 const controls = {
   arenaPlayback: new ArenaPlayback(),
-  arenaHealth: undefined,
+  arenaHud: undefined,
   sendArenaInput: vi.fn(),
   reconnect: vi.fn(),
   selectCharacter: vi.fn(),
   setReady: vi.fn(),
-  endMatch: vi.fn(),
 };
 
 vi.mock("./use-room-connection", () => ({ useRoomConnection: vi.fn() }));
