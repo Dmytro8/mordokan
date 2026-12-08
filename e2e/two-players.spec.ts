@@ -186,6 +186,12 @@ lobbyTest("nokaut rozstrzyga pojedynek, a rewanż przywraca stan początkowy", a
     }).toEqual([true, true]);
   }));
 
+  const hostCanvas = host.getByRole("group", { name: "Sterowanie areną" }).locator("canvas");
+  const finishedScene = await hostCanvas.screenshot();
+  await guest.getByRole("button", { name: "Cinder" }).click();
+  await expect(host.getByText("Drugi gracz wybrał: Cinder.")).toBeVisible();
+  expect((await hostCanvas.screenshot()).equals(finishedScene)).toBe(true);
+
   let guestClockSynchronized = false;
   await guest.routeWebSocket(/\/api\/rooms\//, (socket) => {
     const server = socket.connectToServer();
@@ -245,19 +251,29 @@ async function renderedPositions(canvas: Locator, colors = [[0xf1, 0x68, 0x61], 
     if (!context) throw new Error("Could not read arena screenshot");
     context.drawImage(image, 0, 0);
 
-    // Sample a horizontal row through the seat markers underneath the fighters.
-    const fighterRow = Math.round(imageCanvas.height * 369 / 520);
-    const pixels = context.getImageData(0, fighterRow, imageCanvas.width, 1).data;
+    // The local outline leaves a narrow band of solid color at fractional canvas scales.
+    const top = Math.floor(imageCanvas.height * 367 / 520);
+    const bottom = Math.ceil(imageCanvas.height * 371 / 520);
+    const pixels = context.getImageData(0, top, imageCanvas.width, bottom - top).data;
     return colors.map(([red, green, blue]) => {
-      let total = 0;
-      let count = 0;
-      for (let x = 0; x < imageCanvas.width; x++) {
-        const index = x * 4;
-        if (pixels[index] !== red || pixels[index + 1] !== green || pixels[index + 2] !== blue) continue;
-        total += x + 0.5;
-        count++;
+      let longestStart = 0;
+      let longestLength = 0;
+      for (let row = 0; row < bottom - top; row++) {
+        let runStart = 0;
+        for (let x = 0; x < imageCanvas.width; x++) {
+          const index = (row * imageCanvas.width + x) * 4;
+          if (pixels[index] !== red || pixels[index + 1] !== green || pixels[index + 2] !== blue) {
+            runStart = x + 1;
+            continue;
+          }
+          const length = x - runStart + 1;
+          if (length > longestLength) {
+            longestStart = runStart;
+            longestLength = length;
+          }
+        }
       }
-      return count ? total / count * width / imageCanvas.width : null;
+      return longestLength >= 8 ? (longestStart + longestLength / 2) * width / imageCanvas.width : null;
     });
   }, { png: screenshot.toString("base64"), width: ARENA_WIDTH, colors });
 }

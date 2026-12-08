@@ -6,15 +6,15 @@ The opening screen shows the Mordokan wordmark, an arena preview and the room cr
 
 ## Lobby and selection
 
-Two illustrated buttons show Cinder and Rime. A warm border and inset underline mark the selected card. Each button exposes its selection to assistive technology through its pressed state. The status underneath reports the opponent’s choice or says the room is waiting for a player. Both people can choose the same fighter. Each chooses a hero and presses Ready. Two ready players start a shared three-second countdown. Changing character clears that player’s readiness. Selection locks during a fight.
+The lobby puts hero selection and room controls above the arena preview. Two illustrated buttons show Cinder and Rime. A warm border and inset underline mark the selected card. Each button exposes its selection to assistive technology through its pressed state. The status underneath reports the opponent’s choice or says the room is waiting for a player. Both people can choose the same fighter. Each chooses a hero and presses Ready. Two ready players start a shared three-second countdown. Changing character clears that player’s readiness. Selection locks during a fight.
 
 ## Arena and HUD
 
-The first pass has one side-view arena. Flat mountain ridges overlap an amber sun, four ruined pillars frame the fighters and a horizontal floor line marks their footing. The stage scales from a logical 960 × 520 canvas. A coral or teal marker under each fighter identifies the seat, and the local marker has a white outline. Above the arena, the timer shows remaining simulation seconds and two labeled health bars display current health out of 100. A keyboard hint appears below the arena during play.
+The Coastal Fortress is a side-view arena with a stone arch, a stormy coastline and torchlight over wet paving. The stage scales from a logical 960 × 520 canvas. Each fighter casts a contact shadow. A coral or teal marker identifies the seat, and the local marker has a white outline. During play, the overlay places a round timer between two opposing health bars. The keyboard hint sits below the arena.
 
 ## Heroes and poses
 
-Cinder has a flame-shaped crest, copper armor and pale gold highlights. Rime has a pointed hood, a teal mantle and a narrow luminous visor. Their portraits use the same artwork as their combat sprites. Both use the same health, speed, reach and damage. Each sheet contains six 36 × 36 frames. The guard pose is static. Walking alternates guard and step. Punches use windup, extension and recovery. A hit flashes the fighter and knockout displays a grounded pose. Horizontal mirroring follows the fighter’s facing direction.
+Cinder wears weathered copper plate, burgundy leather and a crested helmet. Rime wears charcoal armor, a teal hood and a steel visor. Both use original 3D-style rendered artwork, with the lobby portrait cropped from the guard pose. Their stats are identical. Each sheet contains six 192 × 192 frames. The guard pose is static. Walking alternates guard and step. Punches show windup, extension and recovery. A hit flashes the fighter and knockout displays a grounded pose. Horizontal mirroring follows the fighter’s facing direction.
 
 ## Movement and attacks
 
@@ -28,7 +28,8 @@ The server ends the round on a knockout or after 60 simulation seconds. The resu
 
 Each player can request a rematch. The UI shows the opponent’s readiness and the countdown when both agree. A player can cancel before the server starts the fight. The next match resets health, positions, attacks and the clock. Leaving or losing a connection during combat interrupts the fight and returns the remaining player to the lobby. Reconnection, session expiry and takeover have separate status messages and recovery actions.
 
-## Current review gaps
+## Developer spec review
 
-- The retained end-of-match scene reads hero IDs from the live lobby. Choosing a different hero for the next round can change the appearance of the fighter in the previous knockout pose.
+- The current client keeps the finished match’s hero art when someone changes their lobby choice. A client opening or reloading the result reconstructs fighter art from the current lobby because the result payload carries health and outcome without the original roster.
+- Guard and walk use a static pose and a two-frame cycle respectively. The artwork reads as 3D while playback uses flat sprite frames.
 - The browser tests sample seat-marker colors to check position. A swapped or duplicated fighter texture could still pass that check. The next visual regression should verify the sprite artwork itself with both players choosing the same hero.

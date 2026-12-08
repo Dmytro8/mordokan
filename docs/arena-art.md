@@ -14,6 +14,14 @@ Load the stage with `this.load.image` and the sheets with `this.load.spritesheet
 
 Loop idle or step while ready, choosing step from movement between accepted snapshots. Switch on pose changes so each render tick lets the loop advance. During a punch, select the windup, extension and recovery frames from the existing playback phase. The server allocates five ticks to windup, one to contact and eight to recovery at 30 Hz. Playback already queues contact and hit cues, so simultaneous hits can show both extensions with a brief hit flash before settling into knockout poses. Leave damage and movement timing in the server simulation. [Phaser animation guide](https://docs.phaser.io/phaser/concepts/animations) · [Client playback](../packages/client/src/arena/arena-playback.ts) · [Combat timing](../packages/server/src/rooms/arena-combat.ts)
 
-## First playable assets
+## Cinematic assets
 
-Cinder wears copper armor and a flame crest. Rime wears a teal hood and long mantle. Each portrait is cropped from its fighter's guard pose. Both sheets use six 36 × 36 transparent cells in this order: guard, step, windup, extension, recovery and knockout. This pass uses a static guard and a hit flash. The stage is drawn from Phaser geometry. The painted stage, layered art files and dedicated hit poses described above are follow-up art work.
+Phaser renders a 1440 × 780 WebP plate for the Coastal Fortress. Each fighter uses an alpha WebP atlas with six 192 × 192 cells in a single row. The frame order is guard, step, windup, extension, recovery and knockout. Each cell has the same foot baseline at y = 180. The portraits are upper-body crops of the corresponding guard poses. The renderer uses filtered textures, contact shadows and the existing hit flash. Combat poses remain discrete, with the server deciding all game actions and timing.
+
+The built-in image generator produced the source images with these directions:
+
+- Coastal Fortress. A cinematic, low side view of a storm-lit coastal courtyard at dusk, with a large stone arch, ocean mist, torchlight at the edges and a clear, level stone fighting floor.
+- Cinder. Six isolated right-facing poses of the same original fighter in weathered bronze armor and burgundy leather, wearing a flame-crested helmet.
+- Rime. Six isolated right-facing poses of the same original fighter in charcoal armor and an ice-teal hood, wearing a narrow steel visor.
+
+The exports live in [the arena artwork folder](../packages/client/public/arenas) and [the fighter artwork folder](../packages/client/public/heroes).

@@ -122,7 +122,7 @@ export function RoomScreen({ children }: { children: (props: ArenaProps) => Reac
         sendArenaInput,
       })}
 
-      <section aria-label="Pokój">
+      <section aria-label="Pokój" className={connection.kind === "connected" && !matchId && !resultMatchId ? "room-selection" : undefined}>
         {leaving ? (
           <p role="status">Opuszczanie pokoju…</p>
         ) : connection.kind === "connected" ? (

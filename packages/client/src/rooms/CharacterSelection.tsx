@@ -20,17 +20,17 @@ export function CharacterSelection({ seat, players, onSelect, locked }: Props) {
     <fieldset className="hero-select" disabled={locked}>
       <legend>Wybierz postać</legend>
       <div className="hero-cards">
-      {CHARACTERS.map((character) => (
-        <button
-          key={character}
-          type="button"
-          aria-pressed={ownChoice === character}
-          onClick={() => onSelect(character)}
-        >
-          <img alt="" src={`/heroes/${characterLabels[character].toLowerCase()}-portrait.png`} />
-          <strong>{characterLabels[character]}</strong>
-        </button>
-      ))}
+        {CHARACTERS.map((character) => (
+          <button
+            key={character}
+            type="button"
+            aria-pressed={ownChoice === character}
+            onClick={() => onSelect(character)}
+          >
+            <img alt="" src={`/heroes/${characterLabels[character].toLowerCase()}-cinematic-portrait.webp`} />
+            <strong>{characterLabels[character]}</strong>
+          </button>
+        ))}
       </div>
       <p role="status">
         {!opponent

@@ -32,6 +32,7 @@ type RenderedFighter = {
   index: 0 | 1;
   body: Phaser.GameObjects.Sprite;
   marker: Phaser.GameObjects.Rectangle;
+  shadow: Phaser.GameObjects.Ellipse;
 };
 type Arrow = "ArrowLeft" | "ArrowRight";
 const SNAPSHOT_INTERVAL_MS = ARENA_STEP_MS * ARENA_SNAPSHOT_STEPS;
@@ -46,35 +47,27 @@ class ArenaScene extends Phaser.Scene {
   private to: ArenaSnapshot["positions"] = START_POSITIONS;
   private receivedAt = 0;
   private seat: number | undefined;
+  private matchPlayers: readonly LobbyPlayer[] = [];
 
   constructor(private readonly readView: () => ArenaView, private readonly playback: ArenaPlayback) {
     super();
   }
 
   preload() {
+    this.load.image("coastal-fortress", "/arenas/coastal-fortress.webp");
     for (const hero of ["cinder", "rime"]) {
-      this.load.spritesheet(hero, `/heroes/${hero}.png`, { frameWidth: 36, frameHeight: 36 });
+      this.load.spritesheet(hero, `/heroes/${hero}-cinematic.webp`, { frameWidth: 192, frameHeight: 192 });
     }
   }
 
   create() {
-    this.add.rectangle(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, ARENA_WIDTH, ARENA_HEIGHT, 0x332c42);
-    this.add.circle(635, 165, 74, 0xffb772);
-    const peaks = this.add.graphics();
-    peaks.fillStyle(0x5d4656);
-    const ridge = [[0, 210], [154, 132], [330, 250], [460, 175], [570, 248],
-      [806, 119], [960, 205], [960, 365], [0, 365]];
-    peaks.fillPoints(ridge.map(([x, y]) => new Phaser.Math.Vector2(x, y)), true);
-    for (const x of [70, 180, 766, 885]) {
-      this.add.rectangle(x, 280, 28, 170, 0x312c3b);
-      this.add.rectangle(x, 194, 44, 13, 0x413442);
-    }
-    this.add.rectangle(480, 442, ARENA_WIDTH, 156, 0x212838);
-    this.add.rectangle(480, 365, ARENA_WIDTH, 2, 0x536279);
+    this.add.image(ARENA_WIDTH / 2, ARENA_HEIGHT / 2, "coastal-fortress")
+      .setDisplaySize(ARENA_WIDTH, ARENA_HEIGHT);
 
     this.fighters = ([0, 1] as const).map((index) => ({
       index,
-      body: this.add.sprite(START_POSITIONS[index], 361, index === 0 ? "cinder" : "rime").setOrigin(0.5, 0.88).setScale(3),
+      shadow: this.add.ellipse(START_POSITIONS[index], 361, 90, 15, 0x120e0c, 0.65),
+      body: this.add.sprite(START_POSITIONS[index], 361, index === 0 ? "cinder" : "rime").setOrigin(0.5, 180 / 192),
       marker: this.add.rectangle(START_POSITIONS[index], 369, 38, 6, FIGHTER_COLORS[index]),
     }));
   }
@@ -92,6 +85,7 @@ class ArenaScene extends Phaser.Scene {
 
     if (matchId !== this.matchId) {
       this.matchId = matchId;
+      this.matchPlayers = players;
       this.tick = -1;
       this.from = this.to = this.positions = START_POSITIONS;
     }
@@ -108,9 +102,9 @@ class ArenaScene extends Phaser.Scene {
       Phaser.Math.Linear(this.from[0], this.to[0], progress),
       Phaser.Math.Linear(this.from[1], this.to[1], progress),
     ];
-    this.fighters.forEach(({ body, marker, index }) => {
+    this.fighters.forEach(({ body, marker, shadow, index }) => {
       const state = snapshot?.matchId === matchId ? this.playback.fighter(index, time) : undefined;
-      const choice = players.find((player) => player.seat === index + 1)?.characterId;
+      const choice = (matchId ? this.matchPlayers : players).find((player) => player.seat === index + 1)?.characterId;
       const hero = (choice ?? (index === 0 ? "fighter-a" : "fighter-b")) === "fighter-a" ? "cinder" : "rime";
       const moving = !!activeMatchId && progress < 1 && this.from[index] !== this.to[index];
       const attackFrames = { ready: moving ? Math.floor(time / 100) % 2 : 0, windup: 2, active: 3, recovery: 4 };
@@ -118,7 +112,7 @@ class ArenaScene extends Phaser.Scene {
       const phase = activeMatchId || state?.phase === "active" ? state?.phase ?? "ready" : "ready";
       const frame = down && !state?.hit ? 5 : attackFrames[phase];
       body.setTexture(hero, frame).setFlipX((state?.facing ?? (index === 0 ? 1 : -1)) < 0);
-      body.x = marker.x = this.positions[index];
+      body.x = marker.x = shadow.x = this.positions[index];
       if (state?.hit) body.setTint(0xfff0cc).setTintMode(Phaser.TintModes.FILL);
       else body.clearTint();
       marker.setFillStyle(down ? 0x687180 : FIGHTER_COLORS[index]);
@@ -201,7 +195,6 @@ export function Arena({
 
     const game = new Phaser.Game({
       type: Phaser.AUTO,
-      pixelArt: true,
       parent: parent.current,
       width: ARENA_WIDTH,
       height: ARENA_HEIGHT,
@@ -214,12 +207,12 @@ export function Arena({
   }, [playback]);
 
   return (
-    <div>
+    <div className="arena-panel">
       {matchId && (
-        <>
-          <p role="timer" aria-label="Czas rundy">{remainingSeconds} s</p>
+        <div className="fight-hud">
           <ArenaHealth health={health} />
-        </>
+          <p role="timer" aria-label="Czas rundy">{remainingSeconds} s</p>
+        </div>
       )}
       <div
         className="arena"
