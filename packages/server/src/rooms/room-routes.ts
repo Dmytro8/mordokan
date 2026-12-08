@@ -28,10 +28,12 @@ const roomActions: Record<string, {
     method: "GET",
     async handle({ request, room }) {
       const token = readSession(request);
-      const valid = token ? await room.hasSession(token) : false;
+      const session = token ? await room.sessionInfo(token) : null;
       return new Response(null, {
-        status: valid ? 204 : 401,
-        headers: { "Cache-Control": "no-store" },
+        status: session ? 204 : 401,
+        headers: session
+          ? { "Cache-Control": "no-store", "X-Room-Connection": session.connectionId ?? "none" }
+          : { "Cache-Control": "no-store" },
       });
     },
   },
