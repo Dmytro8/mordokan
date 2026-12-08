@@ -2,15 +2,15 @@
 
 ## Entry and room
 
-The opening screen shows the Mordokan wordmark, an arena preview and the room creation button. The host creates a private room and copies the invite link. Opening that link in another browser profile joins the guest automatically. The header counts occupied connections out of two. Room status identifies the local seat and announces the other player’s arrival. The invite field, copy button and leave action sit with the lobby controls. The game uses Polish interface text.
+The opening screen shows the Mordokan home link and controls for creating a private room or joining with an invitation. The host creates a private room and copies the invite link. Opening that link in another browser profile joins the guest automatically. The header counts occupied connections out of two. Room status identifies the local seat and announces the other player’s arrival. The invite field, copy button and leave action sit with the lobby controls. The home and room navigation use English. Combat and readiness labels use Polish.
 
 ## Lobby and selection
 
-The lobby puts hero selection and room controls above the arena preview. Two illustrated buttons show Cinder and Rime. A warm border and inset underline mark the selected card. Each button exposes its selection to assistive technology through its pressed state. The status underneath reports the opponent’s choice or says the room is waiting for a player. Both people can choose the same fighter. Each chooses a hero and presses Ready. Two ready players start a shared three-second countdown. Changing character clears that player’s readiness. Selection locks during a fight.
+Inside a room, hero selection and room controls appear above the arena preview. Two illustrated buttons show Cinder and Rime. A warm border and inset underline mark the selected card. Each button exposes its selection to assistive technology through its pressed state. The status underneath reports the opponent’s choice or says the room is waiting for a player. Both people can choose the same fighter. Each chooses a hero and presses Ready. Two ready players start a shared three-second countdown. Changing character clears that player’s readiness. Selection locks during a fight.
 
 ## Arena and HUD
 
-The Coastal Fortress is a side-view arena with a stone arch, a stormy coastline and torchlight over wet paving. The stage scales from a logical 960 × 520 canvas. Each fighter casts a contact shadow. A coral or teal marker identifies the seat, and the local marker has a white outline. During play, the overlay places a round timer between two opposing health bars. The keyboard hint sits below the arena.
+The Coastal Fortress is a side-view arena with a stone arch, a stormy coastline and torchlight over wet paving. The stage scales from a logical 960 × 520 canvas. Each fighter casts a contact shadow. During play, the top overlay displays one health bar per fighter. The keyboard hint sits below the arena.
 
 ## Heroes and poses
 
@@ -24,12 +24,12 @@ Press J once to punch. The fighter holds position and facing through five windup
 
 ## Results, rematch and connection states
 
-The server ends the round on a knockout or after 60 simulation seconds. The result shows victory, defeat or draw from the local seat’s perspective, the cause and both final health values. A double knockout is a draw. At timeout the higher health wins, with equal health producing a draw. A hit on the last tick counts before the time decision.
+The server ends the round only when a fighter is knocked out. The result shows victory, defeat or draw from the local seat’s perspective, the cause and both final health values. A double knockout is a draw. The fight has no time limit.
 
-Each player can request a rematch. The UI shows the opponent’s readiness and the countdown when both agree. A player can cancel before the server starts the fight. The next match resets health, positions, attacks and the clock. Leaving or losing a connection during combat interrupts the fight and returns the remaining player to the lobby. Reconnection, session expiry and takeover have separate status messages and recovery actions.
+Each player can request a rematch. The UI shows the opponent’s readiness and the countdown when both agree. A player can cancel before the server starts the fight. The next match resets health, positions and attacks. Leaving or losing a connection during combat interrupts the fight and returns the remaining player to the lobby. Reconnection, session expiry and takeover have separate status messages and recovery actions.
 
 ## Developer spec review
 
 - The current client keeps the finished match’s hero art when someone changes their lobby choice. A client opening or reloading the result reconstructs fighter art from the current lobby because the result payload carries health and outcome without the original roster.
 - The animation uses 2D sprite frames and pivoted transforms. The lobby and active match show subtle breathing, and a finished match settles into a fixed pose.
-- The browser tests sample seat-marker colors to check position. A swapped or duplicated fighter texture could still pass that check. The next visual regression should verify the sprite artwork itself with both players choosing the same hero.
+- The browser tests check synchronized positions and compare frames after movement. Exact sprite placement and texture identity are outside those assertions.

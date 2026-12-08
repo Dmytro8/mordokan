@@ -1,7 +1,6 @@
 import {
   ARENA_WIDTH,
   FIGHTER_WIDTH,
-  MATCH_DURATION_TICKS,
   START_POSITIONS,
   type ArenaCommand,
   type ArenaSeat,
@@ -86,10 +85,9 @@ export class ArenaSimulation {
     this.positions = [nextLeft, nextRight];
     this.tick = nextTick;
     this.combat.resolveHits(this.positions, this.tick);
-    const remainingTicks = MATCH_DURATION_TICKS - this.tick;
-    if (this.combat.knockedOut || remainingTicks === 0) {
+    if (this.combat.knockedOut) {
       const [leftFighter, rightFighter] = this.combat.snapshot(this.tick);
-      const outcome = resolveMatchResult({ 1: leftFighter.health, 2: rightFighter.health }, remainingTicks);
+      const outcome = resolveMatchResult({ 1: leftFighter.health, 2: rightFighter.health });
       if (outcome) this.matchResult = { matchId: this.matchId, ...outcome };
     }
     return this.tick;

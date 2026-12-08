@@ -16,8 +16,6 @@ export const ARENA_TICKS_PER_SECOND = 30;
 export const ARENA_STEP_MS = 1000 / ARENA_TICKS_PER_SECOND;
 export const ARENA_SNAPSHOT_STEPS = 2;
 export const MOVEMENT_REFRESH_MS = 100;
-export const MATCH_DURATION_SECONDS = 60;
-export const MATCH_DURATION_TICKS = MATCH_DURATION_SECONDS * ARENA_TICKS_PER_SECOND;
 
 export interface CreateRoomResponse {
   roomId: string;
@@ -66,6 +64,7 @@ export interface ArenaSnapshot {
 
 export interface MatchResult {
   matchId: string;
+  // Stored results from earlier versions can still have a timeout reason.
   reason: "knockout" | "double-knockout" | "timeout";
   winnerSeat: ArenaSeat | null;
   health: Record<ArenaSeat, number>;

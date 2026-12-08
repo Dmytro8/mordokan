@@ -6,7 +6,7 @@ Mordokan’s Phaser arena uses a 960 × 520 stage, a floor line at y = 365 and a
 
 - Draw a front-facing portrait and right-facing combat turnaround for each hero. Give each a distinct silhouette recognizable at arena scale. Use the same costume shapes and colors in the selection portrait and combat frames. Keep the layered originals alongside their exports so poses can be revised consistently.
 - Draw idle, step, windup, extension, recovery, hit and knockout poses on equal transparent cells. Keep the planted foot on one baseline and the body center at the same horizontal anchor. Leave room on both sides for an extended arm and a fallen fighter. Export one PNG sheet per hero with a documented frame order. Phaser’s sheet loader takes the cell width and height and indexes frames from zero. [Phaser texture guide](https://docs.phaser.io/phaser/concepts/textures)
-- Paint one stage image at the arena’s aspect ratio. Keep floor detail quiet around the feet and check both silhouettes against the brightest and darkest parts of the stage. Preserve a visible local-player marker even when both seats choose the same hero. The current controls identify the local fighter by a white outline. [Arena controls](../packages/client/src/arena/Arena.tsx)
+- Paint one stage image at the arena’s aspect ratio. Keep floor detail quiet around the feet and check both silhouettes against the brightest and darkest parts of the stage. The top HUD identifies the local fighter by seat even when both players choose the same hero. [Arena controls](../packages/client/src/arena/Arena.tsx)
 
 ## Phaser integration
 

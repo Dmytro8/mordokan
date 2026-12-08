@@ -42,7 +42,7 @@ describe("RoomScreen invitation handling", () => {
     render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
     await waitFor(() => expect(requestJoin).toHaveBeenCalledWith("test-room", "test-token"));
-    expect(screen.queryByRole("button", { name: "Dołącz do pokoju" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Join room" })).not.toBeInTheDocument();
     await waitFor(() => expect(controls.reconnect).toHaveBeenCalledTimes(1));
     expect(requestJoin).toHaveBeenCalledTimes(1);
   });
@@ -58,7 +58,7 @@ describe("RoomScreen invitation handling", () => {
 
     render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
-    await waitFor(() => expect(screen.getByText("Jesteś w pokoju jako gracz 1.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("You are player 1.")).toBeInTheDocument());
     expect(requestJoin).not.toHaveBeenCalled();
   });
 
@@ -74,7 +74,7 @@ describe("RoomScreen invitation handling", () => {
 
     render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
-    expect(screen.getByText("Jesteś w pokoju jako gracz 2.")).toBeInTheDocument();
+    expect(screen.getByText("You are player 2.")).toBeInTheDocument();
   });
 
   it("confirms the joining player to the host", async () => {
@@ -89,7 +89,7 @@ describe("RoomScreen invitation handling", () => {
 
     render(<RoomScreen>{() => "arena"}</RoomScreen>);
 
-    expect(screen.getByText("Gracz 2 dołączył do pokoju.")).toBeInTheDocument();
+    expect(screen.getByText("Player 2 joined the room.")).toBeInTheDocument();
   });
   it.each(["full", "network"] as const)("offers a retry after an automatic join fails (%s)", async (failure) => {
     const join = vi.mocked(requestJoin);
@@ -101,7 +101,7 @@ describe("RoomScreen invitation handling", () => {
     join.mockResolvedValueOnce("joined");
 
     render(<RoomScreen>{() => "arena"}</RoomScreen>);
-    const retry = await screen.findByRole("button", { name: "Spróbuj dołączyć ponownie" });
+    const retry = await screen.findByRole("button", { name: "Try joining again" });
     expect(screen.getByRole("alert")).toBeVisible();
     expect(join).toHaveBeenCalledTimes(1);
     fireEvent.click(retry);

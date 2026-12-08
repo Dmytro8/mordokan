@@ -16,7 +16,14 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(ellipse at 50% 0, #3f2722 0, #141519 52rem);
+  background-color: #111316;
+  background-image:
+    linear-gradient(90deg, #16161999, #16161945 55%, #16161930),
+    linear-gradient(0deg, #17161980, #17161920 60%, #17161975),
+    url("/lobby/dawn-cloister.webp");
+  background-position: center;
+  background-size: cover;
+  background-attachment: fixed;
 }
 
 main {
@@ -50,6 +57,9 @@ h1 {
   letter-spacing: .075em;
 }
 
+h1 a { color: inherit; text-decoration: none; }
+h1 a:hover { color: var(--copper); }
+
 header span { color: var(--muted); }
 
 .arena-panel {
@@ -70,21 +80,6 @@ header span { color: var(--muted); }
   z-index: 1;
   pointer-events: none;
   filter: drop-shadow(0 3px 4px #000);
-}
-
-.fight-hud [role="timer"] {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  min-width: 3ch;
-  padding: .18em .35em;
-  transform: translateX(-50%);
-  border: 1px solid #b18163;
-  background: #151316;
-  text-align: center;
-  font: 700 clamp(1.05rem, 4vw, 2.4rem)/1 var(--display);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .arena-health {
@@ -238,4 +233,116 @@ section[aria-label="Pokój"] > div > button {
   font-size: clamp(1.5rem, 5vw, 3.25rem);
   line-height: .95;
   text-shadow: 0 2px 8px #000;
+}
+
+.lobby-navigation {
+  order: -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .8rem 0;
+  color: #bcb2aa;
+  font: 650 .7rem/1 var(--display);
+  letter-spacing: .2em;
+}
+
+.home-lobby {
+  position: relative;
+  order: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+  overflow: hidden;
+  padding: clamp(1.2rem, 3.5vw, 2.5rem);
+  border: 1px solid #ffffff1b;
+  background: linear-gradient(110deg, #111316b8, #1113168f 55%, #11131670);
+}
+
+.lobby-copy {
+  position: relative;
+  z-index: 1;
+  align-self: center;
+  display: grid;
+  justify-items: start;
+  gap: 1.1rem;
+  max-width: 24rem;
+}
+
+.eyebrow {
+  color: var(--copper);
+  font: 650 .72rem/1.2 var(--display);
+  letter-spacing: .2em;
+}
+
+.lobby-copy h2 {
+  font-size: clamp(3.5rem, 9vw, 7rem);
+  line-height: .76;
+  letter-spacing: -.025em;
+}
+
+.lobby-copy h2 em {
+  color: var(--copper);
+  font-style: normal;
+}
+
+.lobby-copy > p:not(.eyebrow) { color: #c1b9b0; line-height: 1.6; }
+
+.primary-action {
+  min-height: 3.3rem;
+  padding: .8rem 1.35rem;
+  border-color: #efad86;
+  background: #ad4f35;
+  font-weight: 750;
+}
+
+.join-room {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.join-room label { flex: 0 0 auto; color: var(--muted); font-size: .9rem; }
+.join-room input { flex: 1 1 15rem; min-width: 0; }
+.join-room button { min-height: 2.7rem; }
+.join-room [role="alert"] { flex: 1 1 100%; }
+
+.room-selection {
+  order: 0;
+  margin-top: 1rem;
+  border-color: #ffffff1b;
+  background: #18191ced;
+}
+
+.arena-panel:not(:has(.fight-hud)) {
+  order: 1;
+}
+
+.lobby-arena {
+  min-height: 0;
+  border: 1px solid #ffffff16;
+}
+
+.fight-hud label:last-child { text-align: right; }
+
+.versus-mark {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #f5f0e9;
+  text-shadow: 0 1px 5px #000;
+  font: 800 1rem/1.2 var(--display);
+}
+
+@media (max-width: 680px) {
+  main { width: min(100% - 1.25rem, 1100px); margin-top: .75rem; }
+  .home-lobby { grid-template-columns: 1fr; gap: .8rem; }
+  .lobby-copy { max-width: none; }
+  .lobby-copy h2 { font-size: clamp(3.4rem, 16vw, 5rem); }
+  .join-room { flex-wrap: wrap; }
+  .join-room label { flex-basis: 100%; }
+  .join-room button { flex: 0 0 auto; }
 }

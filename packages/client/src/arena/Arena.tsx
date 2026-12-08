@@ -3,7 +3,6 @@ import {
   ARENA_STEP_MS,
   ARENA_WIDTH,
   type LobbyPlayer,
-  MATCH_DURATION_SECONDS,
   MAX_HEALTH,
   MOVEMENT_REFRESH_MS,
   START_POSITIONS,
@@ -24,16 +23,14 @@ export type ArenaProps = {
   resultMatchId?: string;
   playback: ArenaPlayback;
   health?: readonly [number, number];
-  remainingSeconds?: number;
   sendArenaInput(command: ArenaCommand): void;
 };
 
-type ArenaView = Pick<ArenaProps, "players" | "seat" | "matchId" | "resultMatchId">;
+type ArenaView = Pick<ArenaProps, "players" | "matchId" | "resultMatchId">;
 type RenderedFighter = {
   index: 0 | 1;
   body: Phaser.GameObjects.Sprite;
   previousPose: Phaser.GameObjects.Sprite;
-  marker: Phaser.GameObjects.Rectangle;
   shadow: Phaser.GameObjects.Ellipse;
   motion: FighterMotion;
   poseChangedAt: number;
@@ -42,7 +39,6 @@ type Arrow = "ArrowLeft" | "ArrowRight";
 const SNAPSHOT_INTERVAL_MS = ARENA_STEP_MS * ARENA_SNAPSHOT_STEPS;
 const ARENA_HEIGHT = 520;
 const POSE_BLEND_MS = 26;
-const FIGHTER_COLORS = [0xf16861, 0x69c6d6] as const;
 class ArenaScene extends Phaser.Scene {
   private fighters: RenderedFighter[] = [];
   private matchId: string | undefined;
@@ -51,7 +47,6 @@ class ArenaScene extends Phaser.Scene {
   private from: ArenaSnapshot["positions"] = START_POSITIONS;
   private to: ArenaSnapshot["positions"] = START_POSITIONS;
   private receivedAt = 0;
-  private seat: number | undefined;
   private matchPlayers: readonly LobbyPlayer[] = [];
 
   constructor(private readonly readView: () => ArenaView, private readonly playback: ArenaPlayback) {
@@ -84,21 +79,15 @@ class ArenaScene extends Phaser.Scene {
         body: addPose(),
         motion: new FighterMotion(),
         poseChangedAt: -Infinity,
-        marker: this.add.rectangle(x, 369, 38, 6, FIGHTER_COLORS[index]),
-      };
+        };
     });
   }
 
   update(time: number) {
-    const { matchId: activeMatchId, resultMatchId, seat, players } = this.readView();
+    const { matchId: activeMatchId, resultMatchId, players } = this.readView();
     const matchId = activeMatchId ?? resultMatchId;
     const snapshot = this.playback.snapshot;
-    if (seat !== this.seat) {
-      this.seat = seat;
-      this.fighters.forEach(({ marker, index }) => {
-        marker.setStrokeStyle(seat === index + 1 ? 3 : 0, 0xffffff);
-      });
-    }
+
 
     if (matchId !== this.matchId) {
       this.matchId = matchId;
@@ -125,7 +114,7 @@ class ArenaScene extends Phaser.Scene {
       Phaser.Math.Linear(this.from[1], this.to[1], progress),
     ];
     this.fighters.forEach((fighter) => {
-      const { body, previousPose, marker, shadow, index, motion } = fighter;
+      const { body, previousPose, shadow, index, motion } = fighter;
       const state = snapshot?.matchId === matchId ? this.playback.fighter(index, time) : undefined;
       const choice = (matchId ? this.matchPlayers : players).find((player) => player.seat === index + 1)?.characterId;
       const hero = (choice ?? (index === 0 ? "fighter-a" : "fighter-b")) === "fighter-a" ? "cinder" : "rime";
@@ -156,10 +145,9 @@ class ArenaScene extends Phaser.Scene {
         sprite.x = this.positions[index];
         sprite.setFlipX(flip).setScale(1, pose.scaleY).setAngle(pose.angle * facing);
       }
-      marker.x = shadow.x = this.positions[index];
+      shadow.x = this.positions[index];
       if (state?.hit) body.setTint(0xfff0cc).setTintMode(Phaser.TintModes.FILL);
       else body.clearTint();
-      marker.setFillStyle(down ? 0x687180 : FIGHTER_COLORS[index]);
     });
   }
 }
@@ -171,16 +159,16 @@ function movementDirection(keys: ReadonlySet<Arrow>): MovementDirection {
 
 export function Arena({
   players, seat, matchId, resultMatchId, playback, health = [MAX_HEALTH, MAX_HEALTH],
-  remainingSeconds = MATCH_DURATION_SECONDS, sendArenaInput,
+  sendArenaInput,
 }: ArenaProps) {
   const parent = useRef<HTMLDivElement>(null);
   const keys = useRef(new Set<Arrow>());
   const sequence = useRef(0);
-  const view = useRef({ players, seat, matchId, resultMatchId });
+  const view = useRef({ players, matchId, resultMatchId });
 
   useLayoutEffect(() => {
-    view.current = { players, seat, matchId, resultMatchId };
-  }, [players, seat, matchId, resultMatchId]);
+    view.current = { players, matchId, resultMatchId };
+  }, [players, matchId, resultMatchId]);
 
   const sendDirection = useCallback((direction: MovementDirection) => {
     if (matchId) sendArenaInput({ type: "move", matchId, sequence: ++sequence.current, direction });
@@ -254,12 +242,12 @@ export function Arena({
     <div className="arena-panel">
       {matchId && (
         <div className="fight-hud">
-          <ArenaHealth health={health} />
-          <p role="timer" aria-label="Czas rundy">{remainingSeconds} s</p>
+          <ArenaHealth health={health} seat={seat} />
+          <p className="versus-mark" aria-hidden="true">VS</p>
         </div>
       )}
       <div
-        className="arena"
+        className={matchId || resultMatchId ? "arena" : "arena lobby-arena"}
         ref={parent}
         role="group"
         aria-label="Sterowanie areną"
@@ -273,7 +261,7 @@ export function Arena({
       />
       {matchId && (
         <p id="arena-controls">
-          Twój znacznik pod postacią ma białą obwódkę. Kliknij arenę lub przejdź do niej Tabem. Strzałki poruszają postacią, a J zadaje cios.
+          Click the arena to focus. Move with ← → and punch with J.
         </p>
       )}
     </div>
