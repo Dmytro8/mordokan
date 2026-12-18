@@ -5,7 +5,6 @@ import {
   CHARACTERS,
   COUNTDOWN_MS,
   EMPTY_ROOM_MS,
-  MATCH_DURATION_TICKS,
   MAX_PLAYERS,
   RESERVATION_MS,
   SESSION_ENDED,
@@ -83,10 +82,10 @@ export class FightRoom extends DurableObject<Env> {
     if (activeMatch) {
       const savedKnockout = activeMatch.knockout_snapshot;
       const snapshot: ArenaSnapshot | null = savedKnockout ? JSON.parse(savedKnockout) : null;
-      const outcome = snapshot && resolveMatchResult(
-        { 1: snapshot.fighters[0].health, 2: snapshot.fighters[1].health },
-        MATCH_DURATION_TICKS - snapshot.tick,
-      );
+      const outcome = snapshot && resolveMatchResult({
+        1: snapshot.fighters[0].health,
+        2: snapshot.fighters[1].health,
+      });
       if (snapshot && outcome) this.saveMatchResult({ matchId: snapshot.matchId, ...outcome }, savedKnockout);
       else ctx.storage.transactionSync(() => this.interruptFight());
     }
